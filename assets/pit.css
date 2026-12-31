@@ -393,6 +393,17 @@ input,select,textarea{border-radius:9px;border:1px solid #373b43;outline:none;ba
 .fields:has(#bookCriteria) label,.fields:has(#bookCriteria) select{min-width:0;max-width:100%}
 @media(max-width:560px){.search-dock .search-submit{padding-inline:7px}}
 #sealedList{scroll-margin-top:72px}
+@media(orientation:portrait){
+ .dock-capture{display:none}
+}
+@media(orientation:landscape){
+ .mnav .capture-action{display:none}
+}
+@media(orientation:portrait) and (width > 740px){
+ .mnav:has(.capture-action){display:block;position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:10}
+ .mnav:has(.capture-action)>button:not(.capture-action){display:none}
+ main.wrap:has(.capture-action){padding-bottom:calc(90px + env(safe-area-inset-bottom))}
+}
 .filter-option-wrap{display:block;position:relative}.filter-option-wrap input{padding-right:44px}.filter-option-clear{position:absolute;right:3px;top:3px;width:38px;min-height:38px;padding:0;border:0;background:transparent;color:var(--sub)}.filter-option-clear svg{width:16px;height:16px}
 .filter-option-list{position:absolute;z-index:20;top:100%;left:0;right:0;max-height:220px;overflow:auto;overscroll-behavior:contain;border:1px solid #494e58;border-radius:9px;background:#202329;box-shadow:0 8px 24px #0009}.filter-option-list[hidden]{display:none}.filter-option-list button{display:block;width:100%;min-height:44px;border:0;border-radius:0;background:transparent;text-align:left;justify-content:flex-start;padding:9px 12px;font-weight:400;overflow-wrap:anywhere}.filter-option-list button:hover,.filter-option-list button:focus-visible{background:#383c45}
 
@@ -542,11 +553,7 @@ input,select,textarea{border-radius:9px;border:1px solid #373b43;outline:none;ba
 
 .dock-capture{flex:none;height:44px;white-space:nowrap}
 .search-dock{top:var(--viewport-top,0px)}
-@media(max-width:740px) and (orientation:portrait){
- .dock-capture{display:none}
-}
 @media(orientation:landscape){
- .mnav .capture-action{display:none}
  body>header{position:sticky;top:calc(-1 * var(--mast-height));z-index:10}
  body.show-mast,body:has(>header :focus-visible){--mast-offset:var(--mast-height)}
  body.show-mast>header,body>header:has(:focus-visible){top:0}

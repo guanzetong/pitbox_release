@@ -20,22 +20,28 @@ const data=await loadPitboxSnapshot();
 
 // Only the Pages module installs this preview. The offline viewer stays self-contained.
 function installCaptureDemo(){
- ui.dockAction=B('captureDemo','<span>拍照录入</span><small>DEMO</small>','camera','primary demo-entry');
- ui.mobileAction=B('captureDemo','<span>拍照录入</span>','camera','ghost demo-entry');
+ ui.dockAction=B('captureDemo','<span>拍照录入</span><small>DEMO</small>','camera','primary demo-entry dock-capture');
+ ui.mobileAction=B('captureDemo','<span>拍照录入</span>','camera','ghost demo-entry capture-action');
  ui.captureDemo=()=>preview(page==='sealed');
 
- function preview(sealed){
+ function preview(sealed,enabled=true){
   const draft={sealed},empty=()=>'';
   const photos=renderShots({draft,images:{},capture:true,packagePhotos:true,personalView:empty,carPhoto:empty});
-  showCapture({draft,photos,controls:renderApiControls(true),switchable:true,publicPics:true,
+  showCapture({draft,photos,controls:renderApiControls(enabled),switchable:true,publicPics:true,
    park:B('parkDraft','暂存草稿','save','text park-button'),choices:''});
-  // Only the two mode buttons change the preview. Never dispatch capture actions.
+  // Keep both switches inside this preview. Never dispatch capture actions.
   $('#capture').addEventListener('click',event=>{
    const button=event.target.closest('button');
    if(!button)return;
    event.stopPropagation();
+   if(button.dataset.a==='apiToggle'){
+    enabled=!enabled;
+    $('#captureApiControls').innerHTML=renderApiControls(enabled);
+    $('#captureApiControls [data-a="apiToggle"]').focus({preventScroll:true});
+    return
+   }
    if(!button.closest('.capture-modes')||button.getAttribute('aria-pressed')==='true')return;
-   preview(button.dataset.a==='captureMode:sealed');
+   preview(button.dataset.a==='captureMode:sealed',enabled);
    $('.capture-modes [aria-pressed="true"]').focus({preventScroll:true})
   })
  }

@@ -20,27 +20,108 @@ const data=await loadPitboxSnapshot();
 
 // Only the Pages module installs this preview. The offline viewer stays self-contained.
 function installCaptureDemo(){
- locale.add({'拍照录入':'Scan car','仅供展示，无法拍照、识别或保存。':'Preview only. Camera, identification and saving are disabled.',
-  '车身主图':'Main photo','侧面':'Side','底盘':'Base','包装正面':'Pack front','包装背面':'Pack back',
-  '包装照片（可选）':'Packaging photos (optional)','一键识别':'Auto identify','本机识别':'Local search',
-  '云端识别':'Cloud search','联网查找':'Web search','手动填写':'Manual entry'});
  ui.dockAction=B('captureDemo','<span>拍照录入</span><small>DEMO</small>','camera','primary demo-entry');
  ui.mobileAction=B('captureDemo','<span>拍照录入</span>','camera','ghost demo-entry');
- ui.captureDemo=()=>{
-  const sealed=page==='sealed';
-  const slots=(labels,cls='')=>'<div class="demo-slots '+cls+'">'+labels.map(label=>
-   '<div><i aria-hidden="true"></i><span>'+I('camera')+'<span>'+label+'</span></span></div>').join('')+'</div>';
-  const cars=slots(['车身主图','侧面','底盘']);
-  const packs=slots(['包装正面','包装背面'],'demo-packs');
-  modal('拍照录入','<section class="capture-demo">'+
-   '<div class="demo-note"><b>DEMO</b><span>仅供展示，无法拍照、识别或保存。</span></div>'+
-   '<div class="demo-tabs"><span class="'+(sealed?'':'selected')+'">'+I('garage')+'车库</span>'+
-   '<span class="'+(sealed?'selected':'')+'">'+I('sealed')+'原包收藏</span></div>'+
-   (sealed?'':cars+'<strong>包装照片（可选）</strong>')+packs+
-   '<div class="demo-auto">'+I('scan')+'一键识别</div>'+
-   '<div class="demo-methods"><span>'+I('car')+'本机识别</span><span>'+I('cloud')+'云端识别</span><span>'+I('search')+'联网查找</span></div>'+
-   '<small>手动填写</small></section>')
+ ui.captureDemo=()=>preview(page==='sealed');
+
+ function preview(sealed){
+  const draft={sealed},empty=()=>'';
+  const photos=renderShots({draft,images:{},capture:true,packagePhotos:true,personalView:empty,carPhoto:empty});
+  showCapture({draft,photos,controls:renderApiControls(true),switchable:true,publicPics:true,
+   park:B('parkDraft','暂存草稿','save','text park-button'),choices:''});
+  // Only the two mode buttons change the preview. Never dispatch capture actions.
+  $('#capture').addEventListener('click',event=>{
+   const button=event.target.closest('button');
+   if(!button)return;
+   event.stopPropagation();
+   if(!button.closest('.capture-modes')||button.getAttribute('aria-pressed')==='true')return;
+   preview(button.dataset.a==='captureMode:sealed');
+   $('.capture-modes [aria-pressed="true"]').focus({preventScroll:true})
+  })
  }
+}
+
+// Shared capture markup. The host supplies photos and handles all actions.
+const carViews={body:'车身主图',side:'侧面',base:'底盘'};
+const wrapperViews={packageFront:'包装正面',packageBack:'包装背面'};
+const photoViews={...carViews,other:'其他角度'};
+const packageViews={body:'包装正面',side:'包装背面'};
+const listOf=(key,values)=>'<datalist id="'+key+'">'+distinct(values).map(v=>'<option value="'+E(v)+'"></option>').join('')+'</datalist>';
+function brandSuggestions(){return distinct([...Object.keys(state.catalog?.makers||{}),...state.items.map(d=>d.maker),'Hot Wheels','Matchbox','Tomica','MINI GT','Tarmac Works','Pop Race','INNO64','Bburago','Maisto','Pink Slips','Majorette','Auto World','GreenLight','M2 Machines','Jada Toys','京商'])}
+function photoLayout(photos,content,intro=''){
+ if(!photos)return intro+content;
+ return '<div class="photo-layout"><div class="photo-pane">'+photos+'</div><div class="entry-pane">'+
+  (intro?'<div class="entry-intro">'+intro+'</div>':'')+'<div class="entry-content">'+content+'</div></div></div>'
+}
+function clues(draft){
+ const brands=state.catalog?.makers||{},maker=draft.makerHint||'';
+ const kinds=brands[maker]?.kinds||distinct(['Mystery Models','五连包','主线',...(state.catalog?.kinds||[])]);
+ return '<div class="clues">'+escField('makerHint','厂牌线索（可手输）',maker,'自动判断厂牌','list="hintBrands" maxlength="140"')+listOf('hintBrands',brandSuggestions())+archiveChoices('kindHint','系列线索（可选）',[['','不限系列'],...kinds.map(k=>[k,catalogLine(k,maker)])],draft.kindHint||'')+
+ '<label class="span2">补充线索<textarea id="promptHint" rows="5" maxlength="400" placeholder="例如 厂牌：POP RACE，初版，黑色轮毂，无行李架">'+E(draft.promptHint)+'</textarea></label>'+
+ '<small>调用云端时会一并发送线索，请勿填写私人信息。</small>'+
+ '<label class="check"><input id="noBaseName" type="checkbox" '+(draft.noBaseName?'checked':'')+'>底盘无车名，只读编号、产地和批次等信息</label></div>'
+}
+function rotationButtons(k,label,action='rotate'){
+ return '<div class="photo-turns">'+
+  iconBtn(action+':'+k+':-1',label+'逆时针旋转 90°','turnLeft')+
+  iconBtn(action+':'+k+':1',label+'顺时针旋转 90°','turnRight')+'</div>'
+}
+function shotButtons(k,title,src,guide,caption=title){
+ const preview=src?'<img src="'+E(src)+'" alt=""><span class="over">'+caption+'</span>':guide;
+ return B('shoot:'+k,preview,'','','aria-label="拍摄'+title+'"')+
+  B('slot:'+k,'相册','album','text wide album-view','aria-label="从相册添加'+title+'"')
+}
+function packagingSlots(views,{draft,images,personalView}){
+ return '<div class="shot sealed-shots">'+Object.entries(views).map(([k,title],i)=>{
+  const src=personalView(k);
+  if(src&&images[k]===undefined&&(!draft.sealed||!draft.photos?.includes(k))){
+   return '<div class="slot"><button type="button" disabled data-a="shoot:'+k+'"><img src="'+E(src)+'" alt="'+title+'"><span class="over">'+title+'</span></button><small>原包仓库</small></div>'
+  }
+  const guide='<span class="package-guide '+(i?'guide-side':'guide-body')+'" aria-hidden="true"></span><span class="angle-label">'+I('camera')+title+'</span>';
+  return '<div class="slot">'+shotButtons(k,title,src,guide)+
+   (src?iconBtn('drop:'+k,'移除'+title,'close','del')+rotationButtons(k,title):'')+'</div>'
+ }).join('')+'</div>'
+}
+function renderShots(options){
+ const {draft,images,capture,personalView,carPhoto,packagePhotos}=options;
+ if(draft.sealed)return packagingSlots(packageViews,options);
+ const car='<div class="shot car-shots">'+Object.entries(photoViews).map(([k,t])=>{
+  const src=carPhoto(k);
+  const guide='<span class="angle angle-'+k+'" aria-hidden="true"></span><span class="angle-label">'+I('camera')+t+'</span>';
+  return '<div class="slot">'+shotButtons(k,t,src,guide,draft.illustration&&k==='body'?'示意图':t)+
+   (src?iconBtn('drop:'+k,'移除'+t,'close','del')+(personalView(k)?rotationButtons(k,t):''):'')+'</div>'
+ }).join('')+'</div>';
+ if(!packagePhotos)return car;
+ const count=Object.keys(wrapperViews).filter(k=>personalView(k)).length;
+ const title='包装照片（可选）<span>'+(count?'已添加 '+count+' 张':'正面 / 背面')+'</span>';
+ const content=(draft.transfer||draft.quick?'':'<small>包装照片用于识别，保存时归入原包仓库，不增加原包库存。已有照片请在仓库管理。</small>')+packagingSlots(wrapperViews,options);
+ if(capture)return car+'<section id="optionalPackage"><h3>'+title+'</h3>'+content+'</section>';
+ return car+'<details id="optionalPackage"'+($('#optionalPackage')?.open?' open':'')+'><summary>'+title+'</summary>'+content+'</details>'
+}
+function renderApiControls(enabled){
+ const modes=[['identify','本机识别','car'],...(enabled?[['cloudPreview','云端识别','cloud'],['research','联网查找','search']]:[])];
+ return '<div class="between banner"><span>OpenAI API · '+(enabled?'已启用':'已禁用')+
+  (!enabled?'<small>已发出的请求可能仍会计费。</small>':'')+'</span>'+
+  B('apiToggle',enabled?'禁用 API':'启用 API','','','aria-pressed="'+enabled+'"')+'</div>'+
+  (enabled?B('autoScan','一键识别','scan','primary wide auto-main','aria-describedby="autoCost"'):'')+
+  '<div class="manual-modes">'+modes.map(([a,title,icon])=>B(a,'<span>'+title+'</span>',icon,'manual-mode')).join('')+'</div>'+
+  (enabled?'<small id="autoCost">一键识别先查本机。必要时发送所选照片至 OpenAI，最多 3 次付费请求，仅缺版时联网。</small>':'')
+}
+function captureModes(sealed){
+ return '<div class="capture-modes" role="group" aria-label="录入位置">'+
+  [['home','车库','garage'],['sealed','仓库','sealed']].map(([mode,label,icon])=>
+   B('captureMode:'+mode,label,icon,'','aria-pressed="'+((mode==='sealed')===!!sealed)+'"')).join('')+'</div>'
+}
+function showCapture({draft,photos,controls,publicPics,switchable,park,choices}){
+ const editing=draft.id?'<p class="rescan-note"><b>'+E(draft.model)+'</b><small>仅在保存修改后更新原档案。</small></p>':'';
+ const note=draft.sealed?'请拍清包装正反面，保留完整车型名和货号。':'';
+ modal(draft.sealed?'原包收藏 · 拍照录入':draft.id?'重新识别':'拍照录入','<div id="capture">'+photoLayout('<div id="shots">'+photos+'</div>',
+  '<div id="captureApiControls">'+controls+'</div>'+
+  '<details class="scan-hints"><summary>识别线索与设置</summary>'+clues(draft)+
+  '<label class="check"><input type="checkbox" id="publicPics" '+(publicPics?'checked':'')+'>自动加载公开参考图</label>'+
+  '<small>按图鉴条目查图，不上传实拍，不调用识别 API。</small>'+
+  '<small>资料核实后补入图鉴，收藏需手动保存。</small></details>'+
+  '<div class="capture-foot">'+park+B('manualScan',draft.id?'返回编辑':'手动填写','edit','text')+'</div>'+choices,(switchable?captureModes(draft.sealed):'')+editing+(note?'<p>'+note+'</p>':''))+'</div>');
 }
 
 'use strict';
@@ -1077,6 +1158,36 @@ const locale=(()=>{
  apply(language,false);
  return {add,apply,translate,search,current:()=>language}
 })();
+locale.add({
+'返回上一步':'Back','厂牌线索（可手输）':'Brand hint (type or select)','补充线索':'Additional clues',
+'例如 厂牌：POP RACE，初版，黑色轮毂，无行李架':'e.g. Brand: POP RACE, first edition, black wheels, no roof rack',
+'调用云端时会一并发送线索，请勿填写私人信息。':'These clues are included in cloud requests. Omit private details.',
+'自动加载公开参考图':'Load public reference images automatically','按图鉴条目查图，不上传实拍，不调用识别 API。':'Look up catalogue images without uploading your photos or calling a recognition API.',
+ "一键识别": "Auto identify",
+ "云端识别": "Cloud ID",
+ "联网查找": "Web search",
+ "一键识别先查本机。必要时发送所选照片至 OpenAI，最多 3 次付费请求，仅缺版时联网。": "Local first. As needed, the selected photos go to OpenAI for up to 3 paid requests. Web search runs only for missing releases.",
+ "识别线索与设置": "Hints and options",
+ "暂存草稿": "Save draft",
+ "自动判断厂牌": "Detect brand",
+ "不限系列": "Any series",
+ "底盘无车名，只读编号、产地和批次等信息": "No model name on base. Read codes, origin and batch only",
+ "车身主图": "Main photo",
+ "其他角度": "Other angle",
+ "侧面": "Side",
+ "底盘": "Base",
+ "拍照录入": "Scan car",
+ "本机识别": "Local identification",
+ "手动填写": "Enter manually",
+ "从相册添加": "Add from photos",
+ "相册": "Photos",
+ "拍摄侧面": "Take side photo",
+ "拍摄底盘": "Take base photo",
+ "系列线索（可选）": "Series hint (optional)",
+ "请拍清包装正反面，保留完整车型名和货号。": "Photograph both sides of the package, including the full model name and item number.",
+ "正面 / 背面": "Front / back",
+ "资料核实后补入图鉴，收藏需手动保存。": "Verified details update the catalog. Save your collection entry manually."
+});
 
 'use strict';
 // Browser-independent display logic. Each host supplies its own data and actions.

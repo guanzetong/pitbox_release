@@ -1298,6 +1298,21 @@ const collectionTabs={home:'all',sealed:'all'};
 function collectionSections(){
  return '<div class="filterbar"><div class="tabs" id="tabs"></div></div><section id="'+(page==='sealed'?'sealedList':'collection')+'"></section>'
 }
+function collectionHero(items){
+ const sealed=page==='sealed';
+ // Both snapshots and local records arrive newest first, independent of display order.
+ let feat,src;
+ for(const item of items){
+  if(!item.qty)continue;
+  src=photo(item)||(sealed&&photo(item,'side'));
+  if(src){feat=item;break}
+ }
+ if(!feat&&!sealed&&!items.length&&!state.archived?.length&&state.sample){
+  feat=state.sample;src=photo(feat)
+ }
+ if(!feat)return '';
+ return '<section class="hero '+(sealed?'package-hero ':'')+(feat.illustration?'':'real')+'"><img class="heroimg" src="'+src+'" alt="'+E(feat.model)+(feat.illustration?' 示意图':'')+'"><div class="copy"><div class="mark">'+(feat.id?'最近更新':'示例档案')+'</div><h2>'+(!feat.id&&feat.model===state.sample?.model?'BMW Z4 M <br>Motorsport':E(feat.model))+'</h2><div class="sub features">'+[brandedSeries(feat)||feat.maker,feat.year,feat.number].filter(Boolean).map(s=>'<span>'+E(s)+'</span>').join('')+'</div>'+B((feat.sealed?'sealedDetail:':'detail:')+(feat.id||0),'查看档案','list')+'</div>'+(feat.illustration?'<span class="caption">AI 示意图</span>':'')+'</section>';
+}
 function render(){
  clearTimeout(searchTimer);catalogToken++;
  railCleanup();
@@ -1310,10 +1325,9 @@ function render(){
   catalogScreen(tools,mnav);return
  }
  if(ui.section?.(tools,mnav))return;
- const items=state.items,feat=items.find(x=>photo(x))||(!items.length&&!state.archived?.length?state.sample:null);
+ const items=state.items;
  let stats='<div class="stats">'+[[qty(items),'辆藏车'],[distinct(items.map(x=>x.modelKey)).length,'款车型'],[items.length,'个版本']].map(([n,t])=>'<span><b>'+n+'</b>'+t+'</span>').join('')+'</div>';
- const hero=feat?'<section class="hero '+(feat.illustration?'':'real')+'"><img class="heroimg" src="'+photo(feat)+'" alt="'+E(feat.model)+(feat.illustration?' 示意图':'')+'"><div class="copy"><div class="mark">'+(feat.id?'最近更新':'示例档案')+'</div><h2>'+(feat.model===state.sample?.model?'BMW Z4 M <br>Motorsport':E(feat.model))+'</h2><div class="sub features">'+[brandedSeries(feat)||feat.maker,feat.year,feat.number].filter(Boolean).map(s=>'<span>'+E(s)+'</span>').join('')+'</div>'+B('detail:'+(feat.id||0),'查看档案','list')+'</div>'+(feat.illustration?'<span class="caption">AI 示意图</span>':'')+'</section>':'';
-  main.innerHTML='<div class="heading"><div><h1>'+(page==='sealed'?'原包收藏':'我的车库')+'</h1>'+stats+'</div>'+tools+'</div>'+(ui.banner?.()||'')+searchDock()+hero+collectionSections()+mnav;
+  main.innerHTML='<div class="heading"><div><h1>'+(page==='sealed'?'原包收藏':'我的车库')+'</h1>'+stats+'</div>'+tools+'</div>'+(ui.banner?.()||'')+collectionHero(items)+searchDock()+collectionSections()+mnav;
  bindSearch(false);draw()
 }
 function empty(i,title,sub,actions=''){return '<div class="empty">'+I(i)+'<h3>'+title+'</h3><p>'+sub+'</p>'+actions+'</div>'}
@@ -1614,7 +1628,7 @@ function draw(immediate=false){
  const warehouse=sealed&&state.sealed;
  const stock=warehouse?warehouse.filter(x=>x.qty):state.items;
  const archived=warehouse?warehouse.filter(x=>!x.qty):state.archived||[];
- const hero=$('.hero');if(hero)hero.hidden=layoutMode==='list'||!!query.trim()||Object.values(filters).some(Boolean);
+ const hero=$('.hero');if(hero)hero.hidden=!!query.trim()||Object.values(filters).some(Boolean);
  $('#tabs').innerHTML=Object.entries({all:'全部收藏',maker:'按品牌',modelKey:'按车型',themeKey:'按涂装',series:'按系列'}).map(([k,t])=>B('tab:'+k,t,'',k===tab?'active':'')).join('');
  const terms=castingQuery(locale.search(query)).trim().split(/\s+/).filter(Boolean);
  const matchesFilters=x=>matchesCar(x,filters);
@@ -2073,7 +2087,7 @@ function detail(id){
  const d=state.items.find(x=>x.id===+id)||state.archived?.find(x=>x.id===+id)||state.sample;if(!d)return;
  draft=structuredClone(d);ui.onDetail?.(d);
  const others=ui.pictures(d);
- modal(id==='0'?'示例档案':d.sealed?'原包档案':'藏车档案',
+ modal(id==='0'?'示例档案':d.sealed||page==='sealed'?'原包档案':'藏车档案',
  (others.length?'<img class="preview" id="large" src="'+E(others[0].src)+'" alt="'+E(d.model)+'">':'')+
  (others.length>1?'<div class="thumbs detail-views">'+others.map(({src,label})=>
   B('enlarge','<img src="'+E(src)+'" alt=""><span>'+E(label)+'</span>')).join('')+'</div>':

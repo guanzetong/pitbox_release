@@ -563,7 +563,6 @@ const locale=(()=>{
  "款": "releases",
  "套五连包": "5-packs",
  "含": "Includes",
- "条发行年份待核，可在「发行年」中单独查看。产品目录年份仅表示收录时间": "releases with no confirmed year. Choose Unknown year to see them. A catalog year is when an item was listed",
  "主线 · Baseline": "Mainline",
  "本地编号": "Local ID",
  "包装码": "Package code",
@@ -579,7 +578,6 @@ const locale=(()=>{
  "待核对": "Unverified",
  "收藏照片": "Collection photo",
  "查看整包": "View pack",
- "在搜索框中填写英文车型名称": "Enter the model name in English",
  "条成员记录": "members",
  "上一页": "Previous",
  "下一页": "Next",
@@ -1088,7 +1086,7 @@ const link=(url,t)=>/^https?:\/\/\S+$/i.test(url||'')?'<a href="'+E(url)+'" rel=
 const distinct=a=>[...new Set(a.filter(Boolean))],qty=a=>a.reduce((s,x)=>s+x.qty,0),join=(...s)=>s.filter(Boolean).map(E).join(' · ');
 const norm=v=>String(v||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 const escField=(key,label,value='',hint='',attr='')=>'<label '+(attr.includes('span2')?'class="span2"':'')+'>'+label+'<input id="'+key+'" value="'+E(value)+'" placeholder="'+E(hint)+'" '+attr.replace('span2','')+'></label>';
-let state={items:[]},page='home',tab='all',query=preferences.get('garage-search'),filters={},draft={},toastTimer,
+let state={items:[]},page='home',query=preferences.get('garage-search'),filters={},draft={},toastTimer,
  layoutMode=(preferences.get('layout')||preferences.get('garage-layout'))==='list'?'list':'grid';
 const layoutGroup='<div id="layoutButtons" class="layout-buttons" role="group" aria-label="显示方式"></div>';
 const drawer=$('#drawer'),main=$('#main');
@@ -1135,7 +1133,7 @@ function bindSearch(book){
   // Interim IME events must not cancel the last committed search.
   if(e.isComposing||!field.isConnected)return;
   setSearch(book,field.value);
-  if(!book){redrawCollection();firstResults(false)}
+  if(!book){draw();firstResults(false)}
   else{
    clearTimeout(searchTimer);catalogToken++;
    $('#otherResults').innerHTML='';
@@ -1153,6 +1151,10 @@ function bindSearch(book){
   if(e.key==='Escape'&&field.value){e.preventDefault();run(book?'clearSearch:catalog':'clearSearch:garage').catch(err)}
  };
 }
+const collectionTabs={home:'all',sealed:'all'};
+function collectionSections(){
+ return '<div class="filterbar"><div class="tabs" id="tabs"></div></div><section id="'+(page==='sealed'?'sealedList':'collection')+'"></section>'
+}
 function render(){
  clearTimeout(searchTimer);catalogToken++;
  railCleanup();
@@ -1168,7 +1170,7 @@ function render(){
  const items=state.items,feat=items.find(x=>photo(x))||(!items.length&&!state.archived?.length?state.sample:null);
  let stats='<div class="stats">'+[[qty(items),'辆藏车'],[distinct(items.map(x=>x.modelKey)).length,'款车型'],[items.length,'个版本']].map(([n,t])=>'<span><b>'+n+'</b>'+t+'</span>').join('')+'</div>';
  const hero=feat?'<section class="hero '+(feat.illustration?'':'real')+'"><img class="heroimg" src="'+photo(feat)+'" alt="'+E(feat.model)+(feat.illustration?' 示意图':'')+'"><div class="copy"><div class="mark">'+(feat.id?'最近更新':'示例档案')+'</div><h2>'+(feat.model===state.sample?.model?'BMW Z4 M <br>Motorsport':E(feat.model))+'</h2><div class="sub features">'+[brandedSeries(feat)||feat.maker,feat.year,feat.number].filter(Boolean).map(s=>'<span>'+E(s)+'</span>').join('')+'</div>'+B('detail:'+(feat.id||0),'查看档案','list')+'</div>'+(feat.illustration?'<span class="caption">AI 示意图</span>':'')+'</section>':'';
-  main.innerHTML='<div class="heading"><div><h1>'+(page==='sealed'?'原包收藏':'我的车库')+'</h1>'+stats+'</div>'+tools+'</div>'+(ui.banner?.()||'')+searchDock()+hero+'<div class="filterbar"><div class="tabs" id="tabs"></div></div><section id="collection"></section>'+mnav;
+  main.innerHTML='<div class="heading"><div><h1>'+(page==='sealed'?'原包收藏':'我的车库')+'</h1>'+stats+'</div>'+tools+'</div>'+(ui.banner?.()||'')+searchDock()+hero+collectionSections()+mnav;
  bindSearch(false);draw()
 }
 function empty(i,title,sub,actions=''){return '<div class="empty">'+I(i)+'<h3>'+title+'</h3><p>'+sub+'</p>'+actions+'</div>'}
@@ -1196,9 +1198,8 @@ const bookFields=['relevance','model','year','carYear','series','kind','mainline
 const collator=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
 const homeOrder={field:'updated',dir:'desc'},bookOrder={field:'relevance',dir:'asc'};
 const collectionOrder=()=>page==='sealed'&&ui.sealedOrder?ui.sealedOrder:homeOrder;
-const redrawCollection=(immediate=false)=>page==='sealed'&&ui.drawSealed?ui.drawSealed(immediate):draw(immediate);
 let transportDir='asc';
-const transportOnly=()=>filters.productLine==='Team Transport'||/^(?:Car Culture: )?Team Transport$/i.test(filters.series||'');
+const transportOnly=filters=>filters.productLine==='Team Transport'||/^(?:Car Culture: )?Team Transport$/i.test(filters.series||'');
 function effectiveOrder(book=false){
  if(!book&&page==='sealed'&&ui.sealedOrder)return ui.sealedOrder;
  if(book&&catalogView.kind==='Team Transport')return {field:'transport',dir:transportDir};
@@ -1466,15 +1467,19 @@ function draw(immediate=false){
   $('#collection').innerHTML=events.length?ui.historyRows(events):query.trim()||hasFilters()?'<p class="meta">没有匹配的入库记录</p>':empty('history','暂无记录','确认入库后，这里会显示数量变动。');return
  }
 
+ const sealed=page==='sealed',tab=collectionTabs[page],filters=currentFilters();
+ const warehouse=sealed&&state.sealed;
+ const stock=warehouse?warehouse.filter(x=>x.qty):state.items;
+ const archived=warehouse?warehouse.filter(x=>!x.qty):state.archived||[];
  const hero=$('.hero');if(hero)hero.hidden=layoutMode==='list'||!!query.trim()||Object.values(filters).some(Boolean);
  $('#tabs').innerHTML=Object.entries({all:'全部收藏',maker:'按品牌',modelKey:'按车型',themeKey:'按涂装',series:'按系列'}).map(([k,t])=>B('tab:'+k,t,'',k===tab?'active':'')).join('');
  const terms=castingQuery(locale.search(query)).trim().split(/\s+/).filter(Boolean);
  const matchesFilters=x=>matchesCar(x,filters);
- const candidates=state.items.filter(matchesFilters);
- const hit=garageMatcher(terms);
+ const candidates=stock.filter(matchesFilters);
+ const hit=warehouse?ui.sealedMatcher():garageMatcher(terms);
  let list=candidates.filter(hit);
- const dest=$('#collection'),bySeries=tab==='series',justTT=bySeries&&transportOnly();
- const order=homeOrder;
+ const dest=$(sealed?'#sealedList':'#collection'),bySeries=tab==='series',justTT=bySeries&&transportOnly(filters);
+ const order=collectionOrder();
  const groupField={maker:'maker',modelKey:'model',themeKey:'theme',series:'series'}[tab];
  const filterText=join(filters.productLine==='__empty'?'未分类':lineLabel(filters.productLine),filters.series,filters.maker,filters.year,filters.color,filters.scale);
  const ttKey=x=>x.transportNo||x.transportSet||x.sku||x.id;
@@ -1488,9 +1493,11 @@ function draw(immediate=false){
  const count=qty(list)+[...sets,...boxes,...pairs].reduce((s,g)=>s+qty(g.items),0);
  const caption='<div class="sortbar"><small>'+(filterText?filterText+' · ':'')+(justTT?pairs.length+' 组 · ':bySeries&&filters.productLine===DISPLAY?boxes.length+' 套 · ':'')+count+' 辆</small>'+'<div class="view-options">'+orderControls()+'</div></div>';
  dest.className=layoutMode==='list'?'compact-list':'';
- const archive=archiveSection((state.archived||[]).filter(matchesFilters).filter(hit).sort((a,b)=>compareOrder(a,b,order)),!count||!!terms.length);
+ const archive=archiveSection(archived.filter(matchesFilters).filter(hit).sort((a,b)=>compareOrder(a,b,order)),!count||!!terms.length||sealed&&hasFilters());
  if(!count){
-  dest.innerHTML=caption+(state.items.length?empty('search','没有符合条件的车模','试试其他关键词或筛选条件。',B('clear','清除筛选','refresh','text')):empty('box','还没有藏车',ui.emptyHint||'这份快照还没有收藏。',ui.emptyAction||''))+archive;
+  const placeholder=warehouse?empty('sealed',query||hasFilters()?'没有匹配的在库原包':'暂无在库原包',hasFilters()?'试试其他关键词或筛选条件。':'拍下未拆包装的正反两面，核对车型后保存。'):
+   stock.length?empty('search','没有符合条件的车模','试试其他关键词或筛选条件。',B('clear','清除筛选','refresh','text')):empty('box','还没有藏车',ui.emptyHint||'这份快照还没有收藏。',ui.emptyAction||'');
+  dest.innerHTML=caption+placeholder+archive;
   collectionRail(dest,[]);return
  }
  list.sort((a,b)=>compareOrder(a,b,order));
@@ -1659,9 +1666,11 @@ function filter(){
  });
  if(!book){
   if(log)return;
-  const cars=page==='sealed'?state.sealed:[...state.items,...(state.archived||[])],panel=$('#collectionCriteria');
+  // The read-only viewer puts the active collection in items. The desktop keeps both lists.
+  const cars=page==='sealed'?(state.sealed??state.items):[...state.items,...(state.archived||[])],panel=$('#collectionCriteria');
   function refreshCollection(){
-   const makers=pairs(cars.map(x=>x.maker));
+   // A shared catalog filter is still active when this collection has no matches.
+   const makers=pairs([active.maker,...cars.map(x=>x.maker)]);
    const makerField=select('maker','车模厂牌',makers);
    const byMaker=cars.filter(x=>!active.maker||x.maker===active.maker);
    const lines=distinct(byMaker.map(x=>x.productLine));
@@ -1683,7 +1692,7 @@ function filter(){
  const panel=$('#bookCriteria'),maker=$('#fmaker'),apply=$('[data-a="apply"]',drawer);
  let request=0;
  async function loadFacets(){
-  const seq=++request,kind=$('#fkind').value,year=$('#fyear').value;
+  const seq=++request,kind=catalogKindFor(maker.value),year=$('#fyear').value;
   const dest=$('#bookFacets');apply.disabled=true;
   dest.innerHTML='<div class="spin"></div>';
   const choices=kind==='Team Transport'?['transport']:kind===DISPLAY?['year','series','sku']:isPackKind(kind)?['relevance','year','series','sku']:bookFields;
@@ -1701,8 +1710,8 @@ function filter(){
   const all=state.catalog.makers||{},brand=all[maker.value];
   const years=brand?Object.keys(brand.years):Object.values(all).flatMap(b=>Object.keys(b.years));
   const dates=pairs(years).reverse();if(years.includes(''))dates.push(['none','发行年待核']);
-  panel.innerHTML=select('kind','产品线',(brand?.kinds||state.catalog.kinds).map(k=>[k,catalogLine(k,maker.value)]))+select('year','发行年份',dates)+'<div id="bookFacets"></div>';
-  $('#fkind').onchange=$('#fyear').onchange=e=>{active[e.target.id.slice(1)]=e.target.value;loadFacets()};loadFacets()
+  panel.innerHTML=select('year','发行年份',dates)+'<div id="bookFacets"></div>';
+  $('#fyear').onchange=e=>{active[e.target.id.slice(1)]=e.target.value;loadFacets()};loadFacets()
  }
  panel.onchange=e=>{if(e.target.id.startsWith('f'))active[e.target.id.slice(1)]=e.target.value};
  maker.onchange=()=>{active.maker=maker.value;loadBrand()};loadBrand()
@@ -1763,64 +1772,69 @@ function option(d,i,action=ui.pick){
 }
 let catalogView={q:query,year:'',kind:'',maker:'',page:0}, catalogToken=0,packView=null,catalogMatches=[];
 const archiveChoices=(id,title,items,value)=>'<label>'+title+'<select id="'+id+'">'+items.map(([val,name])=>'<option value="'+E(val)+'" '+(value===val?'selected':'')+'>'+E(name)+'</option>').join('')+'</select></label>';
+function catalogKindFor(maker){
+ return !maker||state.catalog.makers[maker]?.kinds.includes(catalogView.kind)?catalogView.kind:''
+}
 function catalogScreen(tools,mnav){
- const db=state.catalog||{total:0,years:[],packs:0,kinds:[]};
- const maker=catalogView.maker||'',all=db.makers||{},selected=all[maker];
- const totals=selected?.years||Object.values(all).reduce((out,x)=>{
-  for(const [y,count] of Object.entries(x.years))out[y]=(out[y]||0)+count;
-  return out
- },{});
- const kinds=selected?.kinds||db.kinds;
- const years=Object.keys(totals).filter(Boolean).sort().reverse();
- const dates=[['','全部年份'],...years.map(y=>[y,y+' 年']),...(totals['']?[['none','发行年待核']]:[])];
- if(catalogView.year&&!dates.some(([v])=>v===catalogView.year))dates.push([catalogView.year,catalogView.year]);
- const lines=[['','全部产品线'],...kinds.map(k=>[k,catalogLine(k,maker)])];
- if(catalogView.kind&&!lines.some(([v])=>v===catalogView.kind))lines.push([catalogView.kind,catalogView.kind==='__empty'?'未分类':lineLabel(catalogView.kind)]);
- const options=archiveChoices('cyear','发行年',dates,catalogView.year)+archiveChoices('ckind','产品线',lines,catalogView.kind);
+ const db=state.catalog||{total:0},all=db.makers||{};
+ const {maker,kind}=catalogView,selected=all[maker];
  const brands=['',...Object.keys(all)].map(brand=>B('catMaker:'+E(brand),'<b>'+E(brand||'全部厂牌')+'</b><small>'+(all[brand]?.total??db.total).toLocaleString()+'</small>','','maker-tab'+(brand===maker?' chosen':''),'aria-pressed="'+(brand===maker)+'"')).join('');
- const yearCards=years.filter(y=>+y>=2019).map(y=>{
-  const hw=maker==='Hot Wheels'&&db.years.find(r=>r.year===y),mb=maker!=='Hot Wheels'&&selected?.packYears?.[y];
-  return B('catYear:'+y,'<b>'+y+'</b><strong>'+totals[y].toLocaleString()+' <small>款</small></strong>'+(hw?'<small>'+hw.main+' 主线 · '+hw.packs+' 套五连包</small>':mb?'<small>含 '+mb+' 套五连包</small>':''),'','cat-year'+(catalogView.year===y?' chosen':''))
- }).join('');
- const unknown=totals['']?'<p class="meta">'+totals[''].toLocaleString()+' 条发行年份待核，可在「发行年」中单独查看。产品目录年份仅表示收录时间。</p>':'';
- const shortcuts=maker&&maker!=='Hot Wheels'?[['','全部'],...kinds.map(k=>[k,isPackKind(k)?'五连包 · '+(selected?.packs||0)+' 套':lineLabel(k)])]:
-  [['','全部'],['主线','主线 · Baseline'],['五连包',(maker?'':'Hot Wheels ')+'五连包 · '+db.packs+' 套'],...(!maker&&all.Matchbox?.packs?[[MB_PACK,'Matchbox 五连包 · '+all.Matchbox.packs+' 套']]:[]),...(!maker&&all.Majorette?.packs?[[MAJ_PACK,'Majorette 五连包 · '+all.Majorette.packs+' 套']]:[]),['Mystery Models','盲袋'],['Car Culture','Car Culture'],['Team Transport','Team Transport'],[DISPLAY,DISPLAY],['Mattel Brick Shop','Mattel Brick Shop'],['Elite 64','Elite 64'],['Premium Fast & Furious','Premium Fast & Furious'],['RLC','RLC']];
- main.innerHTML='<div class="heading"><div><h1>发行图鉴</h1><div class="stats"><span>'+E(maker||'全部厂牌')+'</span><span>'+(selected?.total??db.total).toLocaleString()+' 条发行记录</span></div></div>'+tools+'</div>'+
- searchDock(true)+'<section class="block cat-filter"><div class="maker-tabs" role="group" aria-label="按车模厂牌筛选">'+brands+'</div>'+
- (maker==='LEGO'?'<p class="meta">可搜索套装货号、车型或车手。Icons F1 按车手和赛车组合收藏。</p>':'')+
- (yearCards?'<div class="cat-overview">'+yearCards+'</div>':!db.total?'<p class="banner warn">未读到离线目录，请检查 reference 文件夹。</p>':'')+unknown+
- '<div class="cat-inputs">'+options+'</div>'+
- '<div class="quick">'+shortcuts.map(([v,t])=>B('catKind:'+E(v),E(t),'',catalogView.kind===v?'chosen':'')).join('')+
- (maker==='LEGO'?B('iconsF1','Icons F1'):'')+
- (maker==='Matchbox'?['Target Series','European Series','特别系列'].map(t=>B('mbSeries:'+t,t)).join(''):'')+(ui.learnedFilter?.()||'')+B('catReset','清除筛选','refresh','text')+'</div>'+
- (ui.catalogTools?.(maker)||'')+'</section>'+
- '<div id="catResults" aria-live="polite"></div>'+mnav;
+ // Avoid presenting every brand's product lines together. A collection filter
+ // can still bring a single active line into the all-brands view.
+ const kinds=selected?.kinds||(kind?[kind]:[]);
+ const lines=kinds.length?'<div class="catalog-lines" role="group" aria-label="产品线">'+
+  ['',...kinds].map(k=>{
+   const label=!k?'全部产品线':k==='__empty'?'未分类':maker&&k.startsWith(maker+' ')?k.slice(maker.length+1):lineLabel(k);
+   return B('catKind:'+E(k),E(label),'',k===kind?'chosen':'','aria-pressed="'+(k===kind)+'"')
+  }).join('')+'</div>':'';
+ main.innerHTML='<div class="heading"><div><h1>发行图鉴</h1><div class="stats"><span>'+E(maker||'全部厂牌')+'</span><span>'+(selected?.total??db.total).toLocaleString()+' 条发行记录</span></div></div>'+tools+(ui.catalogTools?.()||'')+'</div>'+
+  searchDock(true)+'<section class="block cat-filter"><div class="maker-tabs" role="group" aria-label="按车模厂牌筛选">'+brands+'</div>'+lines+
+  (!db.total?'<p class="banner warn">未读到离线目录，请检查 reference 文件夹。</p>':'')+'</section>'+
+  '<div id="catResults" aria-live="polite"></div>'+mnav;
  bindSearch(true);
- for(let id of ['cyear','ckind'])$('#'+id).onchange=()=>lookupCatalog().catch(err);
  lookupCatalog(catalogView.page).catch(err);
+}
+function catalogPicture(d,items=state.items){
+ const matches=x=>(d.refId&&x.releaseRef===d.refId)||!d.paintVariant&&!d.rackVariant&&
+  (d.kind!==MAJ_PACK||norm(x.variant)===norm(d.variant))&&(!x.releaseRef||!d.refId)&&d.sku&&
+  (norm(x.sku)===norm(d.sku)||(d.transportSet&&x.transportSet===d.transportSet))&&
+  norm(d.model)===norm(x.model)&&norm(x.maker)===norm(d.maker);
+ const cars=items.filter(matches),owned=cars[0];
+ for(const car of cars){
+  const src=photo(car,'thumb')||(!car.illustration&&photo(car,'body'))||photo(car,'side');
+  if(src)return {owned,src}
+ }
+ const boxes=ui.catalogPackages?.()??state.sealed??[];
+ for(const box of boxes){
+  if(!matches(box)&&!(d.refId&&!box.releaseRef&&box.catalogRef===d.refId))continue;
+  const src=photo(box,'thumb')||photo(box,'body');
+  if(src)return {owned,src,packaged:true}
+ }
+ return {owned}
+}
+function catalogImage({src,packaged},style=''){
+ return src?'<img class="'+style+(packaged?' package-photo':'')+'" loading="lazy" alt="'+(packaged?'原包正面':'收藏照片')+'" src="'+E(src)+'">':''
 }
 function packCard(list){
  const d=list[0],sku=d.pack,mb=d.kind!=='五连包';
  const count=list.filter(x=>state.items.some(i=>(x.refId&&i.releaseRef===x.refId)||norm(i.sku)===norm(sku)&&norm(i.model)===norm(x.model)&&norm(i.maker)===norm(x.maker)&&(x.kind!==MAJ_PACK||norm(i.variant)===norm(x.variant)))).length;
- return '<article class="pack-card"><div class="between"><small>'+join(d.year,d.kind===MAJ_PACK&&!d.sku?'本地编号 '+sku:'套装货号 '+sku,d.kind===MAJ_PACK&&d.aliases?'包装码 '+d.aliases:mb?'':d.aliases)+'</small><span class="tag">已收 '+count+'/5</span></div><h3>'+E(brandedSeries(d)||d.maker)+'</h3><div class="pack-list">'+list.map(x=>B(ui.pick+':'+catalogMatches.indexOf(x),'<span>'+E(x.number||'·')+'</span><b>'+E(x.model)+'</b><small>'+E((mb&&x.colorLabel)||x.color||'待核对')+(x.kind===MAJ_PACK&&x.variant&&x.variant!==x.color?' · '+E(x.variant):'')+'</small>'+releaseCodes(x))).join('')+'</div>'+(ui.packExtras?.(d,mb)||'')+'</article>'
+ return '<article class="pack-card"><div class="between"><small>'+join(d.year,d.kind===MAJ_PACK&&!d.sku?'本地编号 '+sku:'套装货号 '+sku,d.kind===MAJ_PACK&&d.aliases?'包装码 '+d.aliases:mb?'':d.aliases)+'</small><span class="tag">已收 '+count+'/5</span></div><h3>'+E(brandedSeries(d)||d.maker)+'</h3><div class="pack-list">'+list.map(x=>B(ui.pick+':'+catalogMatches.indexOf(x),'<span>'+catalogImage(catalogPicture(x),'pack-photo')+E(x.number||'·')+'</span><b>'+E(x.model)+'</b><small>'+E((mb&&x.colorLabel)||x.color||'待核对')+(x.kind===MAJ_PACK&&x.variant&&x.variant!==x.color?' · '+E(x.variant):'')+'</small>'+releaseCodes(x))).join('')+'</div>'+(ui.packExtras?.(d,mb)||'')+'</article>'
 }
 function catCard(d,i){
- const owned=state.items.find(x=>(d.refId&&x.releaseRef===d.refId)||!d.paintVariant&&!d.rackVariant&&(d.kind!==MAJ_PACK||norm(x.variant)===norm(d.variant))&&(!x.releaseRef||!d.refId)&&d.sku&&(norm(x.sku)===norm(d.sku)||(d.transportSet&&x.transportSet===d.transportSet))&&norm(d.model)===norm(x.model)&&norm(x.maker)===norm(d.maker));
- const p=owned&&photo(owned,'thumb');
+ const picture=catalogPicture(d),{owned}=picture;
  const extras=page==='catalog'?(d.pack?B('seePack:'+E(d.pack),'查看整包','book','text'):'')+(ui.rowExtras?.(d)||''):'';
  if(layoutMode==='list'){
-  const image=p?'<img loading="lazy" alt="收藏照片" src="'+p+'">':I('car');
+  const image=catalogImage(picture)||I('car');
   const label=owned?'已收 × '+owned.qty:lineLabel(d.kind)||d.origin;
   return '<article class="cat-card">'+B(ui.pick+':'+i,'<div class="visual">'+image+'</div><div class="info"><h3 translate="no">'+E(d.model)+'</h3>'+releaseCodes(d)+'<small>'+join(d.year,d.color,d.variant)+'</small><small>'+join(seriesText(d)||d.maker,d.number,d.wheels,label)+'</small>'+(d.maker==='LEGO'?releaseMeta(d):'')+'</div>','','book-line')+
    extras+'</article>'
  }
- return '<article class="cat-card">'+(p?'<img class="cat-photo" loading="lazy" alt="收藏照片" src="'+p+'">':'')+option({...d,origin:owned?'已收 × '+owned.qty:(lineLabel(d.kind)||d.origin)},i)+
+ return '<article class="cat-card">'+catalogImage(picture,'cat-photo')+option({...d,origin:owned?'已收 × '+owned.qty:(lineLabel(d.kind)||d.origin)},i)+
   extras+'</article>'
 }
-async function lookupCatalog(pg=0,mode='local'){
- const seq=++catalogToken,target=$('#catResults'),q=$('#cmodel').value.trim(),kind=$('#ckind').value,year=$('#cyear').value;
- const net=mode==='wiki';
- if(net&&!q){toast('在搜索框中填写英文车型名称。');return}
+async function lookupCatalog(pg=0){
+ const seq=++catalogToken,target=$('#catResults'),q=$('#cmodel').value.trim();
+ const {kind,year}=catalogView;
  clearTimeout(searchTimer);setSearch(true,$('#cmodel').value);drawOthers();
  catalogView={q,kind,year,maker:catalogView.maker||'',page:pg};
  shareFilters({...bookFilters,maker:catalogView.maker,kind,year},true);
@@ -1829,26 +1843,27 @@ async function lookupCatalog(pg=0,mode='local'){
  layoutButtons();
  target.className=layoutMode==='list'?'compact-list':'';
  railCleanup();const order=effectiveOrder(true);
- $$('.cat-year').forEach(x=>x.classList.toggle('chosen',x.dataset.a==='catYear:'+year));
- const iconsF1=kind==='Icons'&&q.toUpperCase()==='F1';
- $$('.quick button').forEach(x=>x.classList.toggle('chosen',x.dataset.a===(iconsF1?'iconsF1':'catKind:'+kind)));
+ $$('.catalog-lines button').forEach(button=>{
+  const active=button.dataset.a==='catKind:'+kind;
+  button.classList.toggle('chosen',active);button.setAttribute('aria-pressed',String(active))
+ });
  target.innerHTML='<div class="spin"></div>';
  let out;
- try{out=await ui.lookup({query:net?q:locale.search(q),kind,year,maker:catalogView.maker,page:pg,sort:order.field,direction:order.dir,...(net?{}:bookFilters)},net)}
+ try{out=await ui.lookup({query:locale.search(q),kind,year,maker:catalogView.maker,page:pg,sort:order.field,direction:order.dir,...bookFilters})}
  catch(e){if(seq!==catalogToken)return;target.innerHTML='';throw e}
  if(seq!==catalogToken||!target.isConnected)return;
- catalogMatches=out.candidates;const matches=catalogMatches,group=isPackKind(kind)&&!net;
+ catalogMatches=out.candidates;const matches=catalogMatches,group=isPackKind(kind);
  catalogView.page=out.page||0;
- const tt=kind==='Team Transport'&&!net,display=kind===DISPLAY&&!net;
+ const tt=kind==='Team Transport',display=kind===DISPLAY;
  const tally=display?out.sets+' 套 · '+out.count+' 条成员记录':tt?out.sets+' 组 · '+out.count+' 条成员记录':group?out.count/5+' 套 · '+out.count+' 辆':(out.count??matches.length)+' 条发行记录';
  const pages=out.pages>1?'<div class="row cat-pages">'+B('catPage:'+(out.page-1),'上一页','','',out.page?'':'disabled')+'<small>'+(out.page+1)+' / '+out.pages+'</small>'+B('catPage:'+(out.page+1),'下一页','','',out.page+1<out.pages?'':'disabled')+'</div>':'';
  const sets=new Map();if(group)for(const d of matches){if(!sets.has(d.pack))sets.set(d.pack,[]);sets.get(d.pack).push(d)}
- target.innerHTML='<div class="between cat-summary"><h3>'+tally+'</h3>'+(net?'<small>'+E(out.status)+'</small>':orderControls(true))+'</div>'+
- (net?ui.wikiLinks(out):'')+
+ const detail=join(year==='none'?'发行年待核':year,bookFilters.series,bookFilters.color,bookFilters.scale);
+ target.innerHTML='<div class="between cat-summary"><div><h3>'+tally+'</h3>'+(detail?'<small>'+detail+'</small>':'')+'</div>'+orderControls(true)+'</div>'+
  (catalogView.maker!=='LEGO'&&kind!=='Speed Champions'&&(year==='2027'||matches.some(d=>d.year==='2027'))?'<p class="meta">2027 年先行目录含预告款。箱号表示已列入对应箱单，各地到货时间不同。清单按现有资料统计。</p>':'')+
  (display&&matches.length?'<div class="transport-list">'+displayBundles(matches).map(t=>displayLine(t,true)).join('')+'</div>':tt&&matches.length?'<div class="transport-list">'+transportBundles(matches,transportDir).map(t=>lineup(t,true)).join('')+'</div>':matches.length?'<div class="release-grid">'+(group?[...sets.values()].map(packCard):matches.map(catCard)).join('')+'</div>':empty('book','没有找到对应版本','试试英文车名、去掉年款，或放宽产品线筛选。',ui.noResult||''))+pages+
  '<p class="meta">资料来自 Wheel Wonderland、Hot Wheels Wiki 社区（CC BY-SA 3.0）、Hot Wheels Newsletter、wheel64、HotPeg、MBCollector、Matchbox Forum、Matchboyz、3000toys、scale64、tomica.wiki、Majorette Model Cars Wiki 及 Bburago、Maisto、Jada Toys Pink Slips、Majorette 产品目录。各厂牌收录范围不同，请对照实物确认。</p>';
- if(net||!matches.length)return;
+ if(!matches.length)return;
  const perPage=tt?8:group||display?6:24;
  const entries=out.anchors?.length>1?out.anchors:Array.from({length:out.pages||1},(_,i)=>({label:String(i+1),pos:i*perPage}));
  attachRail(target,entries,async item=>{
@@ -1926,7 +1941,7 @@ function detail(id){
 }
 
 // Both hosts dispatch exactly this set of browsing actions.
-const browseActions=new Set(['allHits','submitSearch','clearSearch','layout','home','catalog','close','tab','filter','clear','apply','flip','shelfFilter','shelfMore','shelfCar','detail','enlarge','lookupCatalog','catPage','catMaker','catYear','mbSeries','iconsF1','catKind','catReset','seePack']);
+const browseActions=new Set(['allHits','submitSearch','clearSearch','layout','home','catalog','close','tab','filter','clear','apply','flip','shelfFilter','shelfMore','shelfCar','detail','enlarge','lookupCatalog','catPage','catMaker','catKind','seePack']);
 async function browse(a,b){
  let [act,k]=a.split(':');
  switch(act){
@@ -1934,34 +1949,33 @@ async function browse(a,b){
   if(!['grid','list'].includes(k)||layoutMode===k)break;
   layoutMode=k;preferences.set('layout',k);
   if(page==='catalog')await lookupCatalog(catalogView.page);
-  else redrawCollection();
+  else draw();
   break
  }
  case 'submitSearch':{
   const field=$('#'+searchId());
-  setSearch(false,field.value);redrawCollection(true);
+  setSearch(false,field.value);draw(true);
   field.blur();firstResults(false);break
  }
  case 'clearSearch':{
   const book=k==='catalog',field=$('#'+searchId());
   field.value='';setSearch(book,'');field.focus({preventScroll:true});
-  if(book)await lookupCatalog();else redrawCollection();
+  if(book)await lookupCatalog();else draw();
   firstResults(book);break
  }
   case 'allHits':
-   clearFilters(k);if(k==='home')tab='all';
+   clearFilters(k);if(k==='home'||k==='sealed')collectionTabs[k]='all';
    page=k;render();$(page==='catalog'?'#catResults':page==='sealed'?'#sealedList':'#collection').scrollIntoView({block:'start'});break;
   case 'home':case 'catalog':page=act;render();window.scrollTo(0,0);break;
  case 'close':closeModal();break;
- case 'tab':tab=k;draw();break;
+ case 'tab':collectionTabs[page]=k;draw();break;
  case 'filter':filter();break;
  case 'clear':clearFilters(page);closeModal();render();break;
  case 'apply':{
  const field=$('#sortField').value,dir=$('#sortDirection').value;
  const values=Object.fromEntries($$('.dbody select').filter(el=>el.id.startsWith('f')).map(el=>[el.id.slice(1),el.value]));
  if(page==='catalog'){
-  const {maker,kind,year,...extra}=values;
-  shareFilters({maker,kind,year,...extra},true);
+  shareFilters({...values,kind:catalogKindFor(values.maker)},true);
   if(field==='transport')transportDir=dir;else Object.assign(bookOrder,{field,dir})
  }else if(page==='history'){
   historyFilters=values;Object.assign(historyOrder,{field,dir})
@@ -1978,7 +1992,7 @@ async function browse(a,b){
  else if(k==='tt'||order.field==='transport')transportDir=transportDir==='asc'?'desc':'asc';
  else if(book)Object.assign(bookOrder,{...order,dir:next});
  else collectionOrder().dir=next;
- if(book)await lookupCatalog();else redrawCollection();break
+ if(book)await lookupCatalog();else draw();break
  }
  case 'shelfFilter':{
   const missing=b.getAttribute('aria-pressed')!=='true';
@@ -1993,20 +2007,19 @@ async function browse(a,b){
  case 'catPage':await lookupCatalog(+k);$('#catResults').scrollIntoView({block:'start'});break;
  case 'catMaker':{
   k=a.slice('catMaker:'.length);
-  const q=$('#cmodel').value.trim(),year=$('#cyear').value,kind=$('#ckind').value;
-  const selected=state.catalog.makers[k];
-  catalogView={maker:k,q,page:0,year:!k||selected?.years[year==='none'?'':year]?year:'',kind:!k||selected?.kinds.includes(kind)?kind:''};
-  shareFilters({...bookFilters,...catalogView},true);
+  const {year}=catalogView,selected=state.catalog.makers[k];
+  shareFilters({...bookFilters,maker:k,kind:k?catalogKindFor(k):'',year:!k||selected?.years[year==='none'?'':year]?year:''},true);
   render();break
  }
- case 'catYear':$('#cyear').value=$('#cyear').value===k?'':k;await lookupCatalog();break;
- case 'mbSeries':$('#ckind').value='Matchbox Basic';$('#cmodel').value=k;await lookupCatalog();break;
- case 'iconsF1':$('#ckind').value='Icons';$('#cyear').value='';$('#cmodel').value='F1';await lookupCatalog();break;
  case 'catKind':
-  if($('#ckind').value==='Icons'&&$('#cmodel').value.trim().toUpperCase()==='F1')$('#cmodel').value='';
-  $('#ckind').value=a.slice('catKind:'.length);await lookupCatalog();break;
- case 'catReset':Object.assign(bookOrder,{field:'relevance',dir:'asc'});clearFilters('catalog');render();break;
- case 'seePack':bookFilters={};$('#cmodel').value=k;$('#ckind').value=catalogMatches.find(d=>d.pack===k)?.kind||'五连包';$('#cyear').value='';await lookupCatalog();$('#catResults').scrollIntoView({block:'start'});break;
+  catalogView.kind=a.slice('catKind:'.length);
+  if(!catalogView.maker&&!catalogView.kind)$('.catalog-lines')?.remove();
+  await lookupCatalog();break;
+ case 'seePack':{
+  const member=catalogMatches.find(d=>d.pack===k);
+  shareFilters({maker:member?.maker||catalogView.maker,kind:member?.kind||'五连包'},true);
+  setSearch(true,k);render();$('#catResults').scrollIntoView({block:'start'});break
+ }
  }
 }
 document.addEventListener('click',e=>{let b=e.target.closest('[data-a]');if(!b||b.disabled)return;run(b.dataset.a,b).catch(err)});
@@ -2015,7 +2028,7 @@ document.addEventListener('change',e=>{
   const field=e.target.value,book=e.target.id==='bookOrder';
   const dir=['year','carYear','qty','created','updated'].includes(field)?'desc':'asc';
   Object.assign(book?bookOrder:collectionOrder(),{field,dir});
-  if(book)lookupCatalog().catch(err);else redrawCollection();
+  if(book)lookupCatalog().catch(err);else draw();
   return
  }
 });
@@ -2156,14 +2169,14 @@ function releaseView(d){
  const progress=group?'<p>'+join(brandedSeries({maker:d.maker,series:group.title}),'已收 '+shelfFraction(group))+'</p>':'';
  const details=[['厂牌',d.maker],['产品线',d.kind],['发行年份',d.year],['发行系列',seriesText(d)],['比例',d.scale],['原车年款',d.carYear],['货号',d.sku],['系列编号',d.number],['主线编号',d.mainline],['配色',d.color],['涂装',d.theme],['图案与车号',d.deco],['轮毂',d.wheels],['版本',d.variant],['套装货号',d.box],['模具号',d.casting]];
  modal('发行资料','<h3>'+E(d.model)+'</h3><span class="tag">'+join(cars.length?'车库 × '+qty(cars):'',packs.length?'原包 × '+qty(packs):'',!cars.length&&!packs.length?'未收':'')+'</span>'+progress+
-  releaseMeta(d)+'<div class="sheet">'+details.map(([k,v])=>info(k,v)).join('')+'</div>'+
+  catalogImage(catalogPicture(d,garage.items),'preview')+releaseMeta(d)+'<div class="sheet">'+details.map(([k,v])=>info(k,v)).join('')+'</div>'+
   cars.map(x=>B('visit:home:'+x.id,'查看藏车档案','car','wide')).join('')+
   packs.map(x=>B('visit:sealed:'+x.id,'查看原包档案','sealed','wide')).join(''),B('close','返回','close'))
 }
 function switchCollection(target){
  const sealed=target==='sealed';
  if((page==='sealed')!==sealed){
-  tab='all';query=preferences.get(sealed?'sealed-search':'garage-search')
+  query=preferences.get(sealed?'sealed-search':'garage-search')
  }
  state=sealed?packages:garage;page=target;
  document.body.classList.toggle('show-sealed',sealed);
@@ -2185,7 +2198,9 @@ Object.assign(ui,{pick:'release',lookup:staticLookup,pictures:d=>[photo(d)].filt
 icons.sealed='M3 3h18v18H3zM8 3v5h8V3M7 15h10M7 18h6';
 ui.nav=[['home','我的车库','garage'],['sealed','原包收藏','sealed'],['catalog','发行图鉴','book']];
 const garage=snapshotState(data.items,data.groups),packages=snapshotState(data.sealed||[],data.sealedGroups||[]);
+ui.catalogPackages=()=>packages.items;
 state=garage;
 Object.assign(homeOrder,{field:'model',dir:'asc'});
+ui.sealedOrder={...homeOrder};
 drawer.addEventListener('cancel',e=>{e.preventDefault();closeModal()});
 render();

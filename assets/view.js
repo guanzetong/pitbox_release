@@ -18,6 +18,31 @@ async function loadPitboxSnapshot(){
 }
 const data=await loadPitboxSnapshot();
 
+// Only the Pages module installs this preview. The offline viewer stays self-contained.
+function installCaptureDemo(){
+ locale.add({'拍照录入':'Scan car','仅供展示，无法拍照、识别或保存。':'Preview only. Camera, identification and saving are disabled.',
+  '车身主图':'Main photo','侧面':'Side','底盘':'Base','包装正面':'Pack front','包装背面':'Pack back',
+  '包装照片（可选）':'Packaging photos (optional)','一键识别':'Auto identify','本机识别':'Local search',
+  '云端识别':'Cloud search','联网查找':'Web search','手动填写':'Manual entry'});
+ ui.dockAction=B('captureDemo','<span>拍照录入</span><small>DEMO</small>','camera','primary demo-entry');
+ ui.mobileAction=B('captureDemo','<span>拍照录入</span>','camera','ghost demo-entry');
+ ui.captureDemo=()=>{
+  const sealed=page==='sealed';
+  const slots=(labels,cls='')=>'<div class="demo-slots '+cls+'">'+labels.map(label=>
+   '<div><i aria-hidden="true"></i><span>'+I('camera')+'<span>'+label+'</span></span></div>').join('')+'</div>';
+  const cars=slots(['车身主图','侧面','底盘']);
+  const packs=slots(['包装正面','包装背面'],'demo-packs');
+  modal('拍照录入','<section class="capture-demo">'+
+   '<div class="demo-note"><b>DEMO</b><span>仅供展示，无法拍照、识别或保存。</span></div>'+
+   '<div class="demo-tabs"><span class="'+(sealed?'':'selected')+'">'+I('garage')+'车库</span>'+
+   '<span class="'+(sealed?'selected':'')+'">'+I('sealed')+'原包收藏</span></div>'+
+   (sealed?'':cars+'<strong>包装照片（可选）</strong>')+packs+
+   '<div class="demo-auto">'+I('scan')+'一键识别</div>'+
+   '<div class="demo-methods"><span>'+I('car')+'本机识别</span><span>'+I('cloud')+'云端识别</span><span>'+I('search')+'联网查找</span></div>'+
+   '<small>手动填写</small></section>')
+ }
+}
+
 'use strict';
 // Values and API fields stay canonical. Preferences belong to this browser and site.
 const preferences=(()=>{
@@ -1060,6 +1085,7 @@ const MB_PACK='Matchbox 5-Pack',MAJ_PACK='Majorette 5-Pack',isPackKind=k=>k==='�
 const $=(s,root=document)=>root.querySelector(s), $$=(s,root=document)=>Array.from(root.querySelectorAll(s));
 const E=x=>String(x??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
 const icons={
+cloud:'M6 18a5 5 0 0 1-.6-10A7 7 0 0 1 19 10a4 4 0 0 1 0 8Z',
 grid:'M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z',
 rows:'M3 4h4v4H3ZM11 6h10M3 10h4v4H3ZM11 12h10M3 16h4v4H3ZM11 18h10',
 camera:'M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2ZM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z',
@@ -2184,6 +2210,7 @@ function switchCollection(target){
 }
 async function run(a,b){
  const [act,k,id]=a.split(':');
+ if(act==='captureDemo')return ui.captureDemo?.();
  if(['home','sealed','catalog'].includes(act))return switchCollection(act);
  if(act==='visit'){
   if((page==='sealed')!==(k==='sealed'))switchCollection(k);
@@ -2199,6 +2226,7 @@ icons.sealed='M3 3h18v18H3zM8 3v5h8V3M7 15h10M7 18h6';
 ui.nav=[['home','我的车库','garage'],['sealed','原包收藏','sealed'],['catalog','发行图鉴','book']];
 const garage=snapshotState(data.items,data.groups),packages=snapshotState(data.sealed||[],data.sealedGroups||[]);
 ui.catalogPackages=()=>packages.items;
+if(typeof installCaptureDemo==='function')installCaptureDemo();
 state=garage;
 Object.assign(homeOrder,{field:'model',dir:'asc'});
 ui.sealedOrder={...homeOrder};

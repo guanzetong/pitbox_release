@@ -398,3 +398,32 @@ input,select,textarea{border-radius:9px;border:1px solid #373b43;outline:none;ba
 .show-sealed .grid .card .visual{aspect-ratio:1}
 @media(max-width:740px){.show-sealed .hero.real .heroimg{width:100%;height:60%}}
 @media(max-width:650px){.logo svg{width:32px}.snapshot{font-size:.71rem}}
+
+.search-dock .demo-entry{white-space:nowrap;height:44px}
+.demo-entry small,.demo-note b{font:800 .68rem/1.5 var(--sans);letter-spacing:.07em;border:1px solid currentColor;border-radius:5px;padding:0 5px;color:inherit}
+.mnav .demo-entry,.mnav .demo-entry:hover{color:#201108;background:var(--hot);border-radius:12px}
+.capture-demo{display:grid;gap:14px;font-size:.88rem}
+.demo-note,.demo-tabs span,.demo-auto,.demo-slots span{display:flex;align-items:center;justify-content:center;gap:6px}
+.demo-note{justify-content:flex-start;color:var(--sub)}
+.demo-note b{color:#ff956a}
+.demo-tabs,.demo-methods,.demo-slots{display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:8px;text-align:center}
+.demo-tabs span,.demo-methods span{padding:10px 3px;border-radius:10px;border:1px solid var(--line);color:var(--sub)}
+.demo-methods{container-type:inline-size}
+.demo-methods span{display:flex;align-items:center;justify-content:center;gap:4px}
+.demo-methods .ico{width:17px;height:17px}
+@container (max-width:290px){.demo-methods span{grid-column:1/-1}}
+@container (max-width:410px){:lang(en) .demo-methods span{grid-column:1/-1}}
+.demo-tabs .selected{color:#ff996c;background:#ff642c14;border-color:#ff642c80}
+.demo-slots>div{display:grid;justify-items:center;align-content:center;gap:6px;border:1px dashed #49525d;border-radius:14px;background:#1c2228;padding:10px 2px}
+.demo-slots i{width:min(96%,155px);aspect-ratio:1.75;background:url(angles.png?v=5495ebf4f6c6a12b) no-repeat 0 center/300% auto}
+.demo-slots>div:nth-child(2) i{background-position:50% center}
+.demo-slots>div:last-child i{background-position:100% center}
+.demo-packs i{width:min(78px,95%);aspect-ratio:3/4;background-image:url(package-angles.png?v=8d551ba1e9845fbd);background-size:200% 100%}
+.demo-slots .ico{width:15px;height:15px;color:#85d2d1}
+.demo-auto{background:#ff773f;color:#1e100a;min-height:50px;border-radius:14px;font-size:1.05rem;font-weight:750}
+.capture-demo small{text-align:center}
+@media(max-width:740px){
+ .search-dock .demo-entry{display:none}
+ .capture-demo{font-size:.78rem;gap:10px}
+ .demo-slots span{gap:3px;flex-wrap:wrap}
+}

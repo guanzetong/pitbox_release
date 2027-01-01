@@ -77,14 +77,17 @@ function shotButtons(k,title,src,guide,caption=title){
  return B('shoot:'+k,preview,'','','aria-label="拍摄'+title+'"')+
   B('slot:'+k,'相册','album','text wide album-view','aria-label="从相册添加'+title+'"')
 }
+function packageGuide(k,title){
+ const side=k==='side'||k==='packageBack';
+ return '<span class="package-guide '+(side?'guide-side':'guide-body')+'" aria-hidden="true"></span><span class="angle-label">'+I('camera')+title+'</span>'
+}
 function packagingSlots(views,{draft,images,personalView}){
- return '<div class="shot sealed-shots">'+Object.entries(views).map(([k,title],i)=>{
+ return '<div class="shot sealed-shots">'+Object.entries(views).map(([k,title])=>{
   const src=personalView(k);
   if(src&&images[k]===undefined&&(!draft.sealed||!draft.photos?.includes(k))){
    return '<div class="slot"><button type="button" disabled data-a="shoot:'+k+'"><img src="'+E(src)+'" alt="'+title+'"><span class="over">'+title+'</span></button><small>原包仓库</small></div>'
   }
-  const guide='<span class="package-guide '+(i?'guide-side':'guide-body')+'" aria-hidden="true"></span><span class="angle-label">'+I('camera')+title+'</span>';
-  return '<div class="slot">'+shotButtons(k,title,src,guide)+
+  return '<div class="slot">'+shotButtons(k,title,src,packageGuide(k,title))+
    (src?iconBtn('drop:'+k,'移除'+title,'close','del')+rotationButtons(k,title):'')+'</div>'
  }).join('')+'</div>'
 }
@@ -113,21 +116,24 @@ function renderApiControls(enabled){
   '<div class="manual-modes">'+modes.map(([a,title,icon])=>B(a,'<span>'+title+'</span>',icon,'manual-mode')).join('')+'</div>'+
   (enabled?'<small id="autoCost">一键识别先查本机。必要时发送所选照片至 OpenAI，最多 3 次付费请求，仅缺版时联网。</small>':'')
 }
-function captureModes(sealed){
- return '<div class="capture-modes" role="group" aria-label="录入位置">'+
-  [['home','车库','garage'],['sealed','仓库','sealed']].map(([mode,label,icon])=>
-   B('captureMode:'+mode,label,icon,'','aria-pressed="'+((mode==='sealed')===!!sealed)+'"')).join('')+'</div>'
+function captureModes(sealed,canCheck=false){
+ const selected=sealed==='check'?'check':sealed?'sealed':'home';
+ const modes=[['home','车库','garage'],['sealed','仓库','sealed']];
+ if(canCheck||selected==='check')modes.push(['check','查重','scan']);
+ return '<div class="capture-modes" role="group" aria-label="拍照模式">'+
+  modes.map(([mode,label,icon])=>B('captureMode:'+mode,label,icon,'','aria-pressed="'+(mode===selected)+'"')).join('')+'</div>'
 }
-function showCapture({draft,photos,controls,publicPics,switchable,park,choices}){
+function showCapture({draft,photos,controls,publicPics,switchable,canCheck,park,choices}){
  const editing=draft.id?'<p class="rescan-note"><b>'+E(draft.model)+'</b><small>仅在保存修改后更新原档案。</small></p>':'';
  const note=draft.sealed?'请拍清包装正反面，保留完整车型名和货号。':'';
- modal(draft.sealed?'原包收藏 · 拍照录入':draft.id?'重新识别':'拍照录入','<div id="capture">'+photoLayout('<div id="shots">'+photos+'</div>',
+ const title=switchable&&canCheck?'录入|查重':draft.sealed?'原包收藏 · 拍照录入':draft.id?'重新识别':'拍照录入';
+ modal(title,'<div id="capture">'+photoLayout('<div id="shots">'+photos+'</div>',
   '<div id="captureApiControls">'+controls+'</div>'+
   '<details class="scan-hints"><summary>识别线索与设置</summary>'+clues(draft)+
   (publicPics===null?'':'<label class="check"><input type="checkbox" id="publicPics" '+(publicPics?'checked':'')+'>自动加载公开参考图</label>'+
   '<small>按图鉴条目查图，不上传实拍，不调用识别 API。</small>')+
   '<small>资料核实后补入图鉴，收藏需手动保存。</small></details>'+
-  '<div class="capture-foot">'+park+B('manualScan',draft.id?'返回编辑':'手动填写','edit','text')+'</div>'+choices,(switchable?captureModes(draft.sealed):'')+editing+(note?'<p>'+note+'</p>':''))+'</div>');
+  '<div class="capture-foot">'+park+B('manualScan',draft.id?'返回编辑':'手动填写','edit','text')+'</div>'+choices,(switchable?captureModes(draft.sealed,canCheck):'')+editing+(note?'<p>'+note+'</p>':''))+'</div>');
 }
 
 'use strict';
@@ -919,7 +925,9 @@ const locale=(()=>{
  "切换视图": "Change view",
  "车库": "Garage",
  "仓库": "Sealed stock",
- "录入位置": "Save to",
+ "拍照模式": "Capture mode",
+ "录入|查重": "Add|Check",
+ "查重": "Check",
  "图鉴": "Catalog",
  "系列": "Series",
  "记录": "History",
@@ -1238,6 +1246,8 @@ let state={items:[]},page='home',query=preferences.get('garage-search'),filters=
  layoutMode=(preferences.get('layout')||preferences.get('garage-layout'))==='list'?'list':'grid';
 const layoutGroup='<div id="layoutButtons" class="layout-buttons" role="group" aria-label="显示方式"></div>';
 const drawer=$('#drawer'),main=$('#main');
+const pageRoot=$('#pageScroll'),bottomNav=$('#bottomNav');
+const pageScroller=pageRoot&&matchMedia('(display-mode: standalone)').matches?pageRoot:window;
 const backToTop=document.createElement('button');
 backToTop.id='backToTop';
 backToTop.type='button';
@@ -1246,25 +1256,74 @@ backToTop.setAttribute('aria-label','回到顶部');
 backToTop.innerHTML=I('toTop');
 main.after(backToTop);
 let updateRail;
+// If a fold leaves the sticky row above its current inset, correct only the
+// missing distance. Drop the correction when native positioning catches up.
+function fitSearchDock(dock,scroller){
+ let box=dock.getBoundingClientRect();
+ if(!box.height)return null;
+ const win=dock.ownerDocument.defaultView,top=parseFloat(win.getComputedStyle(dock).top);
+ if(scroller!==win){
+  const previous=parseFloat(dock.style.getPropertyValue('--dock-shift'))||0;
+  const shift=Math.max(0,top-(box.top-previous));
+  if(Math.abs(shift-previous)>=1||(previous&&!shift)){
+   if(shift)dock.style.setProperty('--dock-shift',shift+'px');
+   else dock.style.removeProperty('--dock-shift');
+   box=dock.getBoundingClientRect()
+  }
+ }
+ return Math.abs(box.top-top)<1?box:null
+}
 function updateScrollControls(){
  const dock=$('.search-dock',main);
- const box=dock?.getBoundingClientRect();
- const pinned=!!box?.height&&Math.abs(box.top-parseFloat(getComputedStyle(dock).top))<1;
+ const box=dock&&fitSearchDock(dock,pageScroller),pinned=!!box;
  if(backToTop.hidden===pinned)backToTop.hidden=!pinned;
  updateRail?.(pinned?box.bottom:null)
 }
 backToTop.onclick=()=>{
- window.scrollTo(0,0);
+ pageScroller.scrollTo(0,0);
  updateScrollControls()
 };
-window.addEventListener('scroll',updateScrollControls,{passive:true});
-window.addEventListener('resize',updateScrollControls);
-window.addEventListener('pageshow',updateScrollControls);
-main.addEventListener('transitionend',e=>{
- if(e.propertyName==='top'&&e.target.matches('.search-dock'))updateScrollControls()
-});
-new ResizeObserver(updateScrollControls).observe(main);
-updateScrollControls();
+function watchPageScroll(content,scroller,update){
+ const win=content.ownerDocument.defaultView;
+ const observeEdge=scroller!==win&&win.IntersectionObserver;
+ let dock,edge,inset;
+ function refresh(){
+  update();
+  if(!observeEdge)return;
+  const next=$('.search-dock',content);
+  const top=next&&Math.floor(parseFloat(win.getComputedStyle(next).top)||0);
+  if(next===dock&&top===inset)return;
+  edge?.disconnect();
+  dock=next;inset=top;
+  if(!dock)return;
+  // Clip one pixel at the sticky boundary. Crossing it changes the visible
+  // fraction, while scrolling a long list beneath a pinned row does not.
+  edge=new win.IntersectionObserver(update,{
+   root:scroller,rootMargin:-(top+1)+'px 0px 0px',threshold:[0,.95,1]
+  });
+  edge.observe(dock)
+ }
+ if(observeEdge){
+  new win.MutationObserver(refresh).observe(content,{childList:true});
+  // A broken native sticky constraint needs correction until it recovers.
+  scroller.addEventListener('scroll',()=>{
+   if(dock?.style.getPropertyValue('--dock-shift'))update()
+  },{passive:true})
+ }else scroller.addEventListener('scroll',update,{passive:true});
+ win.addEventListener('resize',refresh);
+ win.addEventListener('pageshow',refresh);
+ content.addEventListener('transitionend',e=>{
+  if(e.propertyName==='top'&&e.target.matches('.search-dock'))refresh()
+ });
+ const sizes=new win.ResizeObserver(refresh);
+ sizes.observe(content);
+ if(scroller!==win){
+  sizes.observe(scroller);
+  win.visualViewport?.addEventListener('resize',refresh)
+ }
+ refresh()
+}
+watchPageScroll(main,pageScroller,updateScrollControls);
 const zoomLevels=[50,75,100];
 let resultZoom=Number(preferences.get('result-zoom'));
 if(!zoomLevels.includes(resultZoom))resultZoom=100;
@@ -1287,28 +1346,34 @@ function changeZoom(action,anchor){
  $('[data-a="zoom:reset"]',controls).textContent=next+'%';
  $('[data-a="zoom:out"]',controls).disabled=next===zoomLevels[0];
  $('[data-a="zoom:in"]',controls).disabled=next===zoomLevels.at(-1);
- if(anchor)window.scrollBy(0,anchor.getBoundingClientRect().top-before)
+ if(anchor)pageScroller.scrollBy(0,anchor.getBoundingClientRect().top-before)
 }
 // Keep page zoom available outside the results. Each pinch moves one step.
 let pinch=null;
 function fingerDistance([a,b]){return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)}
-main.addEventListener('touchstart',e=>{
+function endPinch(){
+ if(!pinch)return;
  pinch=null;
+ main.removeEventListener('touchmove',movePinch)
+}
+main.addEventListener('touchstart',e=>{
+ endPinch();
  if(e.touches.length!==2||!e.cancelable)return;
  const [a,b]=e.touches,area=a.target.closest('[data-zoom]');
  if(!area||!area.contains(b.target)||!a.target.closest('.grid,.transport-grid,.release-grid'))return;
  e.preventDefault();
- pinch={distance:fingerDistance(e.touches),anchor:a.target.closest('.card,.cat-card,.pack-card')}
+ pinch={distance:fingerDistance(e.touches),anchor:a.target.closest('.card,.cat-card,.pack-card')};
+ main.addEventListener('touchmove',movePinch,{passive:false})
 },{passive:false});
-main.addEventListener('touchmove',e=>{
+function movePinch(e){
  if(!pinch||e.touches.length!==2)return;
  if(e.cancelable)e.preventDefault();
  const delta=fingerDistance(e.touches)-pinch.distance;
  if(Math.abs(delta)<Math.max(24,pinch.distance*.15))return;
  changeZoom(delta>0?'in':'out',pinch.anchor);
- pinch=null
-},{passive:false});
-for(const event of ['touchend','touchcancel'])main.addEventListener(event,()=>{pinch=null});
+ endPinch()
+}
+for(const event of ['touchend','touchcancel'])main.addEventListener(event,endPinch,{passive:true});
 function toast(msg){if(drawer.open){$('#err').hidden=false;$('#err').textContent=msg;return}
 const t=$('#toast');t.textContent=msg;t.className='show';clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.className='',3200)}
 function modal(title,body,foot=''){
@@ -1397,7 +1462,9 @@ function render(){
  const nav=state.offline?ui.nav.filter(([key])=>key!=='catalog'):ui.nav||[['home','我的车库','garage'],['catalog','发行图鉴','book']];
  $('#nav').innerHTML=nav.map(([k,t])=>B(k,t,'',page===k?'active':'')).join('');
  renderTools();
- let mnav=otherResults+'<div class="mnav">'+nav.map(([k,t,i,short],j)=>(j===2?(ui.mobileAction||''):'')+B(k,short||(k==='sealed'?'原包':t.slice(-2)),i,'ghost '+(page===k?'active':''))).join('')+'</div>';
+ const buttons=nav.map(([k,t,i,short],j)=>(j===2?(ui.mobileAction||''):'')+B(k,short||(k==='sealed'?'原包':t.slice(-2)),i,'ghost '+(page===k?'active':''))).join('');
+ if(bottomNav)bottomNav.innerHTML=buttons;
+ const mnav=otherResults+(bottomNav?'':'<div class="mnav">'+buttons+'</div>');
  const tools=ui.tools||'';
  if(page==='catalog'){
   catalogScreen(tools,mnav);return
@@ -1423,7 +1490,7 @@ function card(x){
  const row=layoutMode==='list';
  const line1=row?join(x.year,x.color,variant):meta;
  const line2=row?join(brandedSeries(x)||x.maker,x.series?'':lineLabel(x.productLine),x.number,extraScale(x),x.wheels):release;
- return B((x.sealed?'sealedDetail:':'detail:')+x.id,'<div class="visual">'+(p?'<img loading="lazy" alt="" src="'+p+'">':I('car'))+'<b>× '+x.qty+'</b></div>'+
+ return B((x.sealed?'sealedDetail:':'detail:')+x.id,'<div class="visual">'+(p?'<img loading="lazy" decoding="async" alt="" src="'+p+'">':I('car'))+'<b>× '+x.qty+'</b></div>'+
   '<div class="info"><h3 translate="no">'+E(x.model)+'</h3>'+releaseCodes(x)+'<small>'+line1+'</small><small>'+line2+'</small></div>',
   '','card'+(ui.highlight?.(x.id)?' found-car':''))
 }
@@ -1485,36 +1552,51 @@ function transportBundles(list,dir){
 }
 function lineup(group,book=false){
  const {n,items}=group,d=items[0];
- return '<section class="transport-set"><div class="between"><h3>'+E(withMaker(d.maker,'Team Transport'))+' <em>'+(n?'#'+n:'未编号')+'</em></h3><small>'+join(d.year,d.transportSet||d.sku)+'</small></div><div class="transport-grid">'+items.map(x=>{
+ const title=book?E(withMaker(d.maker,'Team Transport'))+' ':'';
+ return '<section class="transport-set"><div class="between"><h3>'+title+'<em>'+(n?'#'+n:'未编号')+'</em></h3><small>'+join(d.year,d.transportSet||d.sku)+'</small></div><div class="transport-grid">'+items.map(x=>{
   const label=['运输车','拖车','被运输车辆'][x.transportRole]||'套装成员';
   return '<div class="member"><small>'+label+'</small>'+(book?catCard(x,catalogMatches.indexOf(x)):card(x))+'</div>'
  }).join('')+'</div></section>'
 }
-function garageSets(candidates,hits,order){
+function garageSets(candidates,hits){
  const selected=new Set(hits.map(x=>x.setGroup).filter(Boolean)),groups=new Map();
  for(const x of candidates){
   if(!selected.has(x.setGroup))continue;
   if(!groups.has(x.setGroup))groups.set(x.setGroup,[]);
   groups.get(x.setGroup).push(x)
  }
- return Array.from(groups.values(),items=>{
-  items.sort((a,b)=>a.setPosition-b.setPosition);
-  const first=items.reduce((a,b)=>compareOrder(a,b,order)<=0?a:b);
-  return {items,lead:{...first,qty:qty(items)}}
- }).sort((a,b)=>compareOrder(a.lead,b.lead,order))
+ return Array.from(groups.values(),items=>({items:items.sort((a,b)=>a.setPosition-b.setPosition)}))
 }
-function garageSetLine({items,lead}){
+function garageSetLine(group){
+ const {items,lead}=group;
  const d=items[0];
+ if(d.productLine==='Team Transport')return lineup(group);
+ if(d.productLine===DISPLAY)return displayLine(group);
  return '<section class="transport-set display-set"><div class="between"><div><small>'+join(lineLabel(d.productLine),d.year,d.setCode)+'</small>'+
   '<h3>'+E(brandedSeries(d)||d.maker)+'</h3></div><span class="tag">'+lead.qty+' 辆</span></div>'+
   '<div class="transport-grid">'+items.map(x=>'<div class="member"><small>套装成员</small>'+card(x)+'</div>').join('')+'</div></section>'
 }
-function garageSetCategory(group){
- const d=group.items[0];
- if(d.productLine==='Mattel Brick Shop')return withMaker(d.maker,'Mattel Brick Shop');
+function garageSetCategory(d){
+ if(['Team Transport',DISPLAY,'Mattel Brick Shop'].includes(d.productLine))return d.productLine;
  const stated=String(d.series||'').match(/(?:^|[^0-9])(\d+)\s*[-‐‑– ]?\s*(?:packs?\b|car collector set)/i);
  const size=isPackKind(d.productLine)?5:stated?Number(stated[1]):d.setSize;
- return withMaker(d.maker,size?size+'-pack':lineLabel(d.productLine))
+ return size?size+'-pack':lineLabel(d.productLine)
+}
+// Sort whole sets within each series without changing the order of their members.
+function garageSetSeries(bundles,order){
+ const groups=new Map();
+ for(const bundle of bundles){
+  const {items}=bundle,d=items[0],series=garageSetCategory(d);
+  const key=norm(d.maker)+'|'+norm(series);
+  if(!groups.has(key))groups.set(key,{series,sets:[]});
+  const first=items.reduce((a,b)=>compareOrder(a,b,order)<=0?a:b);
+  groups.get(key).sets.push({...bundle,lead:{...first,qty:qty(items)}})
+ }
+ return Array.from(groups.values(),({series,sets})=>{
+  sets.sort((a,b)=>compareOrder(a.lead,b.lead,order));
+  const lead={...sets[0].lead,series,qty:qty(sets.map(s=>s.lead))};
+  return {sets,lead}
+ })
 }
 let displayDir='asc';
 function displayBundles(list,dir){
@@ -1534,7 +1616,7 @@ function displayLine(group,book=false){
  const d=group.items[0],s=book?null:shelfOf(d);
  const count=book?group.items.filter(m=>state.items.some(i=>i.releaseRef===m.refId)).length:0;
  const score=book?count+'/'+group.items.length:s?shelfFraction(s):'';
- return '<section class="transport-set display-set"><div class="between"><div><small>'+join(DISPLAY,group.year,group.sku)+'</small>'+
+ return '<section class="transport-set display-set"><div class="between"><div><small>'+join(book?DISPLAY:'',group.year,group.sku)+'</small>'+
    '<h3>'+E(brandedSeries({...d,series:d.displayTitle||d.series}))+'</h3></div>'+(score?'<span class="tag">已收 '+score+'</span>':'')+'</div>'+
    '<div class="transport-grid">'+group.items.map(x=>'<div class="member"><small>'+(['运输车','拖车','套装车辆'][x.displayRole]||'套装成员')+'</small>'+
     (book?catCard(x,catalogMatches.indexOf(x)):card(x))+'</div>').join('')+'</div></section>'
@@ -1726,9 +1808,9 @@ function draw(immediate=false){
  const displayId=x=>x.shelfId||x.sku||x.id;
  const selectedSets=new Set(list.filter(x=>x.productLine===DISPLAY).map(displayId));
  const boxes=bySeries?displayBundles(candidates.filter(x=>x.productLine===DISPLAY&&selectedSets.has(displayId(x))),displayDir):[];
- const sets=bySeries?garageSets(candidates,list,order):[];
+ const setGroups=bySeries?garageSetSeries([...garageSets(candidates,list),...boxes,...pairs],order):[];
  if(bySeries)list=list.filter(x=>!x.setGroup&&x.productLine!=='Team Transport'&&x.productLine!==DISPLAY);
- const count=qty(list)+[...sets,...boxes,...pairs].reduce((s,g)=>s+qty(g.items),0);
+ const count=qty(list)+qty(setGroups.map(g=>g.lead));
  const caption='<div class="sortbar"><small>'+(filterText?filterText+' · ':'')+(justTT?pairs.length+' 组 · ':bySeries&&filters.productLine===DISPLAY?boxes.length+' 套 · ':'')+count+' 辆</small>'+zoomControls(dest)+'<div class="view-options">'+orderControls()+'</div></div>';
  dest.className=layoutMode==='list'?'compact-list':'';
  const archive=archiveSection(archived.filter(matchesFilters).filter(hit).sort((a,b)=>compareOrder(a,b,order)),!count||!!terms.length||sealed&&hasFilters());
@@ -1739,58 +1821,43 @@ function draw(immediate=false){
   collectionRail(dest,[]);return
  }
  list.sort((a,b)=>compareOrder(a,b,order));
- const sameDay=distinct(list.map(x=>String(x[order.field]||'').slice(0,10))).length===1;
  const groups=new Map();
  for(const x of list){
   const key=tab==='all'?String(x.id):!normalizeValue(x[groupField],groupField)?'':tab==='series'?norm(x.maker)+'|'+norm(seriesLabel(x)):x[tab]||norm(x[groupField]);
   if(!groups.has(key))groups.set(key,[]);groups.get(key).push(x)
  }
- const parts=[...groups].map(([key,items])=>{
-  const lead={...items[0],qty:qty(items)};
-  const unknown=tab!=='all'&&!normalizeValue(lead[groupField],groupField);
-  const missing=unknown||!normalizeValue(lead[order.field],order.field);
-  return {items,lead,missing,unknown}
- });
- parts.sort((a,b)=>Number(a.unknown)-Number(b.unknown)||Number(a.missing)-Number(b.missing)||compareOrder(a.lead,b.lead,order));
- const normal=parts.filter(p=>!p.missing),tail=parts.filter(p=>p.missing);
- const anchors=new Map();
- function renderParts(rows){
-  if(!rows.length)return '';
-  const html=rows.map(p=>{
-   const mark=p.missing?'末':bucket(p.lead,order.field,sameDay);
-   const id='carrow'+p.lead.id;
-   if(!anchors.has(mark))anchors.set(mark,id);
-   if(tab==='all')return '<div class="cardSlot" id="'+id+'">'+card(p.lead)+'</div>';
-   return '<section class="group" id="'+id+'"><div class="between"><h3>'+E(p.unknown?'未分类':displayValue(p.lead,groupField))+'</h3><span class="tag">'+p.items.length+' 版本 · '+qty(p.items)+' 辆</span></div><div class="grid">'+p.items.map(card).join('')+'</div></section>'
-  }).join('');
-  return tab==='all'?'<div class="grid group">'+html+'</div>':html
+ const parts=Array.from(groups.values(),items=>({items,lead:{...items[0],qty:qty(items)}}));
+ parts.push(...setGroups);
+ for(const p of parts){
+  p.unknown=tab!=='all'&&!normalizeValue(p.lead[groupField],groupField);
+  p.missing=p.unknown||!normalizeValue(p.lead[order.field],order.field)
  }
- let body;
- if(bySeries){
-  const setLead=items=>{
-   const first=items.reduce((a,b)=>compareOrder(a,b,order)<=0?a:b);
-   return {...first,qty:qty(items)}
-  };
-  const units=parts.map(p=>({lead:p.lead,missing:p.missing,render:()=>renderParts([p])}));
-  sets.forEach((g,i)=>units.push({lead:g.lead,id:'setrow'+i,category:garageSetCategory(g),render:()=>garageSetLine(g)}));
-  boxes.forEach((g,i)=>units.push({lead:setLead(g.items),id:'dsrow'+i,render:()=>displayLine(g)}));
-  pairs.forEach((g,i)=>units.push({lead:setLead(g.items),id:'ttrow'+i,render:()=>lineup(g)}));
-  units.forEach(u=>u.missing=u.missing||!normalizeValue(displayValue(u.lead,order.field),order.field));
-  units.sort((a,b)=>Number(a.missing)-Number(b.missing)||compareOrder(a.lead,b.lead,order));
-  const oneDay=distinct(units.map(u=>String(u.lead[order.field]||'').slice(0,10))).length===1;
-  let previousCategory='';
-  body=units.map(u=>{
-   const heading=u.category&&u.category!==previousCategory?'<div class="between group"><h3>'+E(u.category)+'</h3></div>':'';
-   previousCategory=u.category||'';
-   if(!u.id)return heading+u.render();
-   const mark=u.missing?'末':bucket(u.lead,order.field,oneDay);
-   if(!anchors.has(mark))anchors.set(mark,u.id);
-   return heading+'<div id="'+u.id+'">'+u.render()+'</div>'
-  }).join('')
- }else body=renderParts([...normal,...tail]);
+ parts.sort((a,b)=>Number(a.unknown)-Number(b.unknown)||Number(a.missing)-Number(b.missing)||compareOrder(a.lead,b.lead,order));
+ const html=parts.map(p=>{
+  const id='carrow'+p.lead.id;
+  if(tab==='all')return '<div class="cardSlot" id="'+id+'">'+card(p.lead)+'</div>';
+  const title=p.unknown?'未分类':displayValue(p.lead,groupField);
+  const summary=p.sets?p.sets.length+' 套':p.items.length+' 版本';
+  const content=p.sets?p.sets.map(garageSetLine).join(''):'<div class="grid">'+p.items.map(card).join('')+'</div>';
+  return '<section class="group" id="'+id+'"><div class="between"><h3>'+E(title)+'</h3><span class="tag">'+summary+' · '+p.lead.qty+' 辆</span></div>'+content+'</section>'
+ }).join('');
+ const body=tab==='all'?'<div class="grid group">'+html+'</div>':html;
  dest.innerHTML=caption+body+archive;
- let links=Array.from(anchors,([label,id])=>({label,id}));
- if(links.length<2&&parts.length>8&&!pairs.length)links=parts.filter((p,i)=>i%5===0).map((p,i)=>({label:String(i*5+1),id:'carrow'+p.lead.id}));
+ // With a single set category in view, keep quick navigation between its sets.
+ const rows=parts.length===1&&parts[0].sets||parts;
+ const targets=rows!==parts?$$('.transport-set',dest):null;
+ const sameDay=distinct(rows.map(p=>String(p.lead[order.field]||'').slice(0,10))).length===1;
+ const anchor=i=>targets&&i>0?{target:targets[i]}:{id:'carrow'+rows[i].lead.id};
+ const anchors=new Map();
+ rows.forEach((p,i)=>{
+  const mark=p.missing?'末':bucket(p.lead,order.field,sameDay);
+  if(!anchors.has(mark))anchors.set(mark,{label:mark,...anchor(i)})
+ });
+ let links=[...anchors.values()];
+ if(links.length<2&&rows.length>8){
+  links=[];
+  for(let i=0;i<rows.length;i+=5)links.push({label:String(i+1),...anchor(i)})
+ }
  collectionRail(dest,links)
 }
 
@@ -2205,7 +2272,7 @@ async function browse(a,b){
   case 'allHits':
    clearFilters(k);if(k==='home'||k==='sealed')collectionTabs[k]='all';
    page=k;render();$(page==='catalog'?'#catResults':page==='sealed'?'#sealedList':'#collection').scrollIntoView({block:'start'});break;
-  case 'home':case 'catalog':page=act;render();window.scrollTo(0,0);break;
+  case 'home':case 'catalog':page=act;render();pageScroller.scrollTo(0,0);break;
  case 'close':closeModal();break;
  case 'tab':collectionTabs[page]=k;draw();break;
  case 'filter':filter();break;

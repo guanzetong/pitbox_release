@@ -124,8 +124,8 @@ function showCapture({draft,photos,controls,publicPics,switchable,park,choices})
  modal(draft.sealed?'原包收藏 · 拍照录入':draft.id?'重新识别':'拍照录入','<div id="capture">'+photoLayout('<div id="shots">'+photos+'</div>',
   '<div id="captureApiControls">'+controls+'</div>'+
   '<details class="scan-hints"><summary>识别线索与设置</summary>'+clues(draft)+
-  '<label class="check"><input type="checkbox" id="publicPics" '+(publicPics?'checked':'')+'>自动加载公开参考图</label>'+
-  '<small>按图鉴条目查图，不上传实拍，不调用识别 API。</small>'+
+  (publicPics===null?'':'<label class="check"><input type="checkbox" id="publicPics" '+(publicPics?'checked':'')+'>自动加载公开参考图</label>'+
+  '<small>按图鉴条目查图，不上传实拍，不调用识别 API。</small>')+
   '<small>资料核实后补入图鉴，收藏需手动保存。</small></details>'+
   '<div class="capture-foot">'+park+B('manualScan',draft.id?'返回编辑':'手动填写','edit','text')+'</div>'+choices,(switchable?captureModes(draft.sealed):'')+editing+(note?'<p>'+note+'</p>':''))+'</div>');
 }
@@ -546,6 +546,10 @@ const locale=(()=>{
  "不变": "Unchanged",
  "显示方式": "Layout",
  "卡片": "Cards",
+ "内容缩放": "Zoom results",
+ "放大": "Zoom in",
+ "缩小": "Zoom out",
+ "恢复默认大小": "Reset zoom",
  "列表": "List",
  "我的车库": "My Garage",
  "原包收藏": "Sealed Collection",
@@ -1202,6 +1206,7 @@ const MB_PACK='Matchbox 5-Pack',MAJ_PACK='Majorette 5-Pack',isPackKind=k=>k==='�
 const $=(s,root=document)=>root.querySelector(s), $$=(s,root=document)=>Array.from(root.querySelectorAll(s));
 const E=x=>String(x??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
 const icons={
+toTop:'M5 4h14M5 14l7-7 7 7M12 7v14',
 cloud:'M6 18a5 5 0 0 1-.6-10A7 7 0 0 1 19 10a4 4 0 0 1 0 8Z',
 grid:'M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z',
 rows:'M3 4h4v4H3ZM11 6h10M3 10h4v4H3ZM11 12h10M3 16h4v4H3ZM11 18h10',
@@ -1233,11 +1238,82 @@ let state={items:[]},page='home',query=preferences.get('garage-search'),filters=
  layoutMode=(preferences.get('layout')||preferences.get('garage-layout'))==='list'?'list':'grid';
 const layoutGroup='<div id="layoutButtons" class="layout-buttons" role="group" aria-label="显示方式"></div>';
 const drawer=$('#drawer'),main=$('#main');
+const backToTop=document.createElement('button');
+backToTop.id='backToTop';
+backToTop.type='button';
+backToTop.title='回到顶部';
+backToTop.setAttribute('aria-label','回到顶部');
+backToTop.innerHTML=I('toTop');
+main.after(backToTop);
+let updateRail;
+function updateScrollControls(){
+ const dock=$('.search-dock',main);
+ const box=dock?.getBoundingClientRect();
+ const pinned=!!box?.height&&Math.abs(box.top-parseFloat(getComputedStyle(dock).top))<1;
+ if(backToTop.hidden===pinned)backToTop.hidden=!pinned;
+ updateRail?.(pinned?box.bottom:null)
+}
+backToTop.onclick=()=>{
+ window.scrollTo(0,0);
+ updateScrollControls()
+};
+window.addEventListener('scroll',updateScrollControls,{passive:true});
+window.addEventListener('resize',updateScrollControls);
+window.addEventListener('pageshow',updateScrollControls);
+main.addEventListener('transitionend',e=>{
+ if(e.propertyName==='top'&&e.target.matches('.search-dock'))updateScrollControls()
+});
+new ResizeObserver(updateScrollControls).observe(main);
+updateScrollControls();
+const zoomLevels=[50,75,100];
+let resultZoom=Number(preferences.get('result-zoom'));
+if(!zoomLevels.includes(resultZoom))resultZoom=100;
+function zoomControls(area){
+ area.dataset.zoom=resultZoom;
+ return '<div class="result-zoom" role="group" aria-label="内容缩放">'+
+  B('zoom:out','−','','','aria-label="缩小" title="缩小" '+(resultZoom===zoomLevels[0]?'disabled':''))+
+  B('zoom:reset',resultZoom+'%','','','aria-label="恢复默认大小" title="恢复默认大小"')+
+  B('zoom:in','+','','','aria-label="放大" title="放大" '+(resultZoom===zoomLevels.at(-1)?'disabled':''))+'</div>'
+}
+function changeZoom(action,anchor){
+ const controls=$('.result-zoom'),area=controls?.closest('[data-zoom]');
+ if(!area)return;
+ const index=zoomLevels.indexOf(resultZoom);
+ const next=action==='reset'?100:zoomLevels[index+(action==='in'?1:-1)];
+ if(!next||next===resultZoom)return;
+ const before=anchor?.getBoundingClientRect().top;
+ resultZoom=next;preferences.set('result-zoom',String(next));
+ area.dataset.zoom=next;
+ $('[data-a="zoom:reset"]',controls).textContent=next+'%';
+ $('[data-a="zoom:out"]',controls).disabled=next===zoomLevels[0];
+ $('[data-a="zoom:in"]',controls).disabled=next===zoomLevels.at(-1);
+ if(anchor)window.scrollBy(0,anchor.getBoundingClientRect().top-before)
+}
+// Keep page zoom available outside the results. Each pinch moves one step.
+let pinch=null;
+function fingerDistance([a,b]){return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)}
+main.addEventListener('touchstart',e=>{
+ pinch=null;
+ if(e.touches.length!==2||!e.cancelable)return;
+ const [a,b]=e.touches,area=a.target.closest('[data-zoom]');
+ if(!area||!area.contains(b.target)||!a.target.closest('.grid,.transport-grid,.release-grid'))return;
+ e.preventDefault();
+ pinch={distance:fingerDistance(e.touches),anchor:a.target.closest('.card,.cat-card,.pack-card')}
+},{passive:false});
+main.addEventListener('touchmove',e=>{
+ if(!pinch||e.touches.length!==2)return;
+ if(e.cancelable)e.preventDefault();
+ const delta=fingerDistance(e.touches)-pinch.distance;
+ if(Math.abs(delta)<Math.max(24,pinch.distance*.15))return;
+ changeZoom(delta>0?'in':'out',pinch.anchor);
+ pinch=null
+},{passive:false});
+for(const event of ['touchend','touchcancel'])main.addEventListener(event,()=>{pinch=null});
 function toast(msg){if(drawer.open){$('#err').hidden=false;$('#err').textContent=msg;return}
 const t=$('#toast');t.textContent=msg;t.className='show';clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.className='',3200)}
 function modal(title,body,foot=''){
  drawer.innerHTML='<aside id="insideFinding" aria-live="polite" hidden></aside><div class="dhead"><h2 id="drawerTitle">'+title+'</h2>'+iconBtn('close','关闭','close')+'</div><div id="err" class="notice" role="alert" hidden></div><div class="dbody">'+body+'</div>'+(foot?'<div class="dfoot">'+foot+'</div>':'');
- if(!drawer.open)drawer.showModal();$('.dbody').scrollTop=0;
+ if(!drawer.open)drawer.showModal();$('.dbody').scrollTop=0;ui.afterModal?.();
 }
 function clearSearchButton(action,text){
  return B(action,'','close','clear-search','aria-label="清空搜索" title="清空搜索" '+(text?'':'hidden'))
@@ -1245,7 +1321,7 @@ function clearSearchButton(action,text){
 const searchId=()=>page==='catalog'?'cmodel':page==='sealed'?'sealedSearch':'query';
 function searchDock(book=false){
  const text=query,id=searchId();
- const name=ui.historyRows?'搜索车库、原包、图鉴和记录':'搜索车库和图鉴';
+ const name=state.offline?'搜索车库、原包和记录':ui.historyRows?'搜索车库、原包、图鉴和记录':'搜索车库和图鉴';
  return '<div class="search-dock"><div class="search">'+I('search')+'<input type="search" autocomplete="off" enterkeyhint="search" id="'+id+'" value="'+E(text)+'" aria-label="'+name+'" placeholder="'+name+'">'+
   clearSearchButton('clearSearch:'+(book?'catalog':'garage'),text)+'</div>'+
   B(book?'lookupCatalog':'submitSearch','查找','','primary search-submit')+filterButton()+
@@ -1270,6 +1346,7 @@ function firstResults(book){
  if(box.top<dock.getBoundingClientRect().bottom-1||book&&box.top>window.innerHeight*.65)results.scrollIntoView({block:'start'})
 }
 function bindSearch(book){
+ queueMicrotask(updateScrollControls);
  const field=$('#'+searchId());
  const submit=()=>run(book?'lookupCatalog':'submitSearch').catch(err);
  const update=e=>{
@@ -1314,19 +1391,20 @@ function collectionHero(items){
  return '<section class="hero '+(sealed?'package-hero ':'')+(feat.illustration?'':'real')+'"><img class="heroimg" src="'+src+'" alt="'+E(feat.model)+(feat.illustration?' 示意图':'')+'"><div class="copy"><div class="mark">'+(feat.id?'最近更新':'示例档案')+'</div><h2>'+(!feat.id&&feat.model===state.sample?.model?'BMW Z4 M <br>Motorsport':E(feat.model))+'</h2><div class="sub features">'+[brandedSeries(feat)||feat.maker,feat.year,feat.number].filter(Boolean).map(s=>'<span>'+E(s)+'</span>').join('')+'</div>'+B((feat.sealed?'sealedDetail:':'detail:')+(feat.id||0),'查看档案','list')+'</div>'+(feat.illustration?'<span class="caption">AI 示意图</span>':'')+'</section>';
 }
 function render(){
+ document.body.classList.toggle('collection-offline',!!state.offline);
  clearTimeout(searchTimer);catalogToken++;
  railCleanup();
- const nav=ui.nav||[['home','我的车库','garage'],['catalog','发行图鉴','book']];
+ const nav=state.offline?ui.nav.filter(([key])=>key!=='catalog'):ui.nav||[['home','我的车库','garage'],['catalog','发行图鉴','book']];
  $('#nav').innerHTML=nav.map(([k,t])=>B(k,t,'',page===k?'active':'')).join('');
  renderTools();
- let mnav=otherResults+'<div class="mnav">'+nav.map(([k,t,i],j)=>(j===2?(ui.mobileAction||''):'')+B(k,k==='sealed'?'原包':t.slice(-2),i,'ghost '+(page===k?'active':''))).join('')+'</div>';
+ let mnav=otherResults+'<div class="mnav">'+nav.map(([k,t,i,short],j)=>(j===2?(ui.mobileAction||''):'')+B(k,short||(k==='sealed'?'原包':t.slice(-2)),i,'ghost '+(page===k?'active':''))).join('')+'</div>';
  const tools=ui.tools||'';
  if(page==='catalog'){
   catalogScreen(tools,mnav);return
  }
  if(ui.section?.(tools,mnav))return;
  const items=state.items;
- let stats='<div class="stats">'+[[qty(items),'辆藏车'],[distinct(items.map(x=>x.modelKey)).length,'款车型'],[items.length,'个版本']].map(([n,t])=>'<span><b>'+n+'</b>'+t+'</span>').join('')+'</div>';
+ let stats='<div class="stats">'+[[qty(items),'辆藏车'],[distinct(items.map(x=>x.modelKey)).length,'款车型'],[items.length,'个版本']].map(([n,t])=>'<span><b>'+n+'</b>'+t+'</span>').join('')+(ui.syncTime?.()||'')+'</div>';
   main.innerHTML='<div class="heading"><div><h1>'+(page==='sealed'?'原包收藏':'我的车库')+'</h1>'+stats+'</div>'+tools+'</div>'+(ui.banner?.()||'')+collectionHero(items)+searchDock()+collectionSections()+mnav;
  bindSearch(false);draw()
 }
@@ -1494,11 +1572,14 @@ function attachRail(area,entries,go,live=false){
   rail.setAttribute('aria-valuemin','1');rail.setAttribute('aria-valuemax',String(n));rail.setAttribute('aria-valuenow','1');
   rail.innerHTML=shown.map(x=>'<span>'+E(x.label==='末'?'未':x.label)+'</span>').join('');
   rail.classList.toggle('wide-index',shown.some(x=>x.label.length>2));
-  active=-1;visibility()
+  active=-1;updateScrollControls()
  }
- function visibility(){
-  const rect=area.getBoundingClientRect();
-  rail.hidden=!drag&&(rect.top>window.innerHeight*.86||rect.bottom<90)
+ updateRail=bottom=>{
+  const hidden=bottom===null;
+  if(rail.hidden!==hidden)rail.hidden=hidden;
+  if(hidden){bubble.hidden=true;drag=false;return}
+  const top=Math.ceil(bottom+8)+'px';
+  if(rail.style.getPropertyValue('--rail-top')!==top)rail.style.setProperty('--rail-top',top)
  }
  function show(i,jump){
   i=Math.min(shown.length-1,Math.max(0,i));const item=shown[i];
@@ -1520,8 +1601,8 @@ function attachRail(area,entries,go,live=false){
   const i={ArrowDown:active+1,ArrowUp:active-1,Home:0,End:shown.length-1}[e.key];
   if(i!==undefined){e.preventDefault();show(i,true)}
  };
- size();window.addEventListener('resize',size);window.addEventListener('scroll',visibility,{passive:true});
- railCleanup=()=>{clearTimeout(timer);window.removeEventListener('resize',size);window.removeEventListener('scroll',visibility);rail.remove();bubble.remove();area.classList.remove('indexed');railCleanup=()=>{}}
+ size();window.addEventListener('resize',size);
+ railCleanup=()=>{clearTimeout(timer);window.removeEventListener('resize',size);updateRail=null;rail.remove();bubble.remove();area.classList.remove('indexed');railCleanup=()=>{}}
 }
 const castingQuery=s=>rackQuery(s).replace(/\bBatur\s+Coup[eé](?=\s|$)/gi,'Batur');
 const collectionKey=s=>norm(s).replaceAll('advanture','adventure').replaceAll('grey','gray');
@@ -1598,7 +1679,7 @@ function drawOthers(immediate=false){
   const rows=ui.sealedHits();
   root.insertAdjacentHTML('beforeend',group('sealed','原包收藏',rows.length,'<div class="grid">'+rows.slice(0,limit).map(card).join('')+'</div>'))
  }
- if(page!=='catalog'){
+ if(page!=='catalog'&&!state.offline){
   const slot=document.createElement('div');root.append(slot);
   const fetchPreview=async()=>{
    try{
@@ -1648,12 +1729,12 @@ function draw(immediate=false){
  const sets=bySeries?garageSets(candidates,list,order):[];
  if(bySeries)list=list.filter(x=>!x.setGroup&&x.productLine!=='Team Transport'&&x.productLine!==DISPLAY);
  const count=qty(list)+[...sets,...boxes,...pairs].reduce((s,g)=>s+qty(g.items),0);
- const caption='<div class="sortbar"><small>'+(filterText?filterText+' · ':'')+(justTT?pairs.length+' 组 · ':bySeries&&filters.productLine===DISPLAY?boxes.length+' 套 · ':'')+count+' 辆</small>'+'<div class="view-options">'+orderControls()+'</div></div>';
+ const caption='<div class="sortbar"><small>'+(filterText?filterText+' · ':'')+(justTT?pairs.length+' 组 · ':bySeries&&filters.productLine===DISPLAY?boxes.length+' 套 · ':'')+count+' 辆</small>'+zoomControls(dest)+'<div class="view-options">'+orderControls()+'</div></div>';
  dest.className=layoutMode==='list'?'compact-list':'';
  const archive=archiveSection(archived.filter(matchesFilters).filter(hit).sort((a,b)=>compareOrder(a,b,order)),!count||!!terms.length||sealed&&hasFilters());
  if(!count){
-  const placeholder=warehouse?empty('sealed',query||hasFilters()?'没有匹配的在库原包':'暂无在库原包',hasFilters()?'试试其他关键词或筛选条件。':'拍下未拆包装的正反两面，核对车型后保存。'):
-   stock.length?empty('search','没有符合条件的车模','试试其他关键词或筛选条件。',B('clear','清除筛选','refresh','text')):empty('box','还没有藏车',ui.emptyHint||'这份快照还没有收藏。',ui.emptyAction||'');
+  const placeholder=warehouse?empty('sealed',query||hasFilters()?'没有匹配的在库原包':'暂无在库原包',hasFilters()?'试试其他关键词或筛选条件。':state.offline?'上次同步时没有在库原包。':'拍下未拆包装的正反两面，核对车型后保存。'):
+   stock.length?empty('search','没有符合条件的车模','试试其他关键词或筛选条件。',B('clear','清除筛选','refresh','text')):empty('box','还没有藏车',state.offline?'上次同步时没有在库藏车。':ui.emptyHint||'这份快照还没有收藏。',state.offline?'':ui.emptyAction||'');
   dest.innerHTML=caption+placeholder+archive;
   collectionRail(dest,[]);return
  }
@@ -2016,7 +2097,7 @@ async function lookupCatalog(pg=0){
  const pages=out.pages>1?'<div class="row cat-pages">'+B('catPage:'+(out.page-1),'上一页','','',out.page?'':'disabled')+'<small>'+(out.page+1)+' / '+out.pages+'</small>'+B('catPage:'+(out.page+1),'下一页','','',out.page+1<out.pages?'':'disabled')+'</div>':'';
  const sets=new Map();if(group)for(const d of matches){if(!sets.has(d.pack))sets.set(d.pack,[]);sets.get(d.pack).push(d)}
  const detail=join(year==='none'?'发行年待核':year,bookFilters.series,bookFilters.color,bookFilters.scale);
- target.innerHTML='<div class="between cat-summary"><div><h3>'+tally+'</h3>'+(detail?'<small>'+detail+'</small>':'')+'</div>'+orderControls(true)+'</div>'+
+ target.innerHTML='<div class="between cat-summary"><div><h3>'+tally+'</h3>'+(detail?'<small>'+detail+'</small>':'')+'</div>'+zoomControls(target)+orderControls(true)+'</div>'+
  (catalogView.maker!=='LEGO'&&kind!=='Speed Champions'&&(year==='2027'||matches.some(d=>d.year==='2027'))?'<p class="meta">2027 年先行目录含预告款。箱号表示已列入对应箱单，各地到货时间不同。清单按现有资料统计。</p>':'')+
  (display&&matches.length?'<div class="transport-list">'+displayBundles(matches).map(t=>displayLine(t,true)).join('')+'</div>':tt&&matches.length?'<div class="transport-list">'+transportBundles(matches,transportDir).map(t=>lineup(t,true)).join('')+'</div>':matches.length?'<div class="release-grid">'+(group?[...sets.values()].map(packCard):matches.map(catCard)).join('')+'</div>':empty('book','没有找到对应版本','试试英文车名、去掉年款，或放宽产品线筛选。',ui.noResult||''))+pages+
  '<p class="meta">资料来自 Wheel Wonderland、Hot Wheels Wiki 社区（CC BY-SA 3.0）、Hot Wheels Newsletter、wheel64、HotPeg、MBCollector、Matchbox Forum、Matchboyz、3000toys、scale64、tomica.wiki、Majorette Model Cars Wiki 及 Bburago、Maisto、Jada Toys Pink Slips、Majorette 产品目录。各厂牌收录范围不同，请对照实物确认。</p>';
@@ -2098,10 +2179,11 @@ function detail(id){
 }
 
 // Both hosts dispatch exactly this set of browsing actions.
-const browseActions=new Set(['allHits','submitSearch','clearSearch','layout','home','catalog','close','tab','filter','clear','apply','flip','shelfFilter','shelfMore','shelfCar','detail','enlarge','lookupCatalog','catPage','catMaker','catKind','seePack']);
+const browseActions=new Set(['allHits','submitSearch','clearSearch','zoom','layout','home','catalog','close','tab','filter','clear','apply','flip','shelfFilter','shelfMore','shelfCar','detail','enlarge','lookupCatalog','catPage','catMaker','catKind','seePack']);
 async function browse(a,b){
  let [act,k]=a.split(':');
  switch(act){
+ case 'zoom':changeZoom(k);break;
  case 'layout':{
   if(!['grid','list'].includes(k)||layoutMode===k)break;
   layoutMode=k;preferences.set('layout',k);
